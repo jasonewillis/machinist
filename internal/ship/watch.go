@@ -37,6 +37,7 @@ type Check struct {
 	Name   string `json:"name"`
 	Bucket string `json:"bucket"`
 	Link   string `json:"link"`
+	State  string `json:"state"` // GitHub conclusion, for example ACTION_REQUIRED.
 }
 
 // GitHub is what watching one pull request needs. A non-transient error from
@@ -201,6 +202,21 @@ func LookOnce(ctx context.Context, github GitHub, watch Watch, now time.Time) (L
 	checks, err := github.Checks(ctx)
 	if err != nil {
 		return waiting(watch), err
+	}
+	// A check explicitly asking for human action is not a code repair. Scan
+	// every check first so an ordinary failure cannot hide a manual hold.
+	for _, check := range checks {
+		if check.State == "ACTION_REQUIRED" {
+			needsAction := fmt.Sprintf("check %q requires human action; inspect the check before retrying", check.Name)
+			if check.Link != "" {
+				needsAction += ": " + check.Link
+			}
+			return Look{
+				Outcome: CheckFailed,
+				Message: fmt.Sprintf("Left open: %s. %s", needsAction, pr.URL),
+				Log:     needsAction,
+			}, nil
+		}
 	}
 	names := make([]string, len(checks))
 	pending := 0

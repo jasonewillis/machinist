@@ -1910,7 +1910,11 @@ func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments [
 			if err != nil {
 				return err
 			}
-			if err = checkCheckpointReplay(ctx, tx, checkpointRunID, cp.FailedStep); err != nil {
+			if err = checkPublishRetry(ctx, tx, checkpointRunID, cp.FailedStep, true); err != nil {
+				return err
+			}
+		} else if kind == TouchRerun {
+			if err = checkFullRerun(ctx, tx, ticketID); err != nil {
 				return err
 			}
 		}
