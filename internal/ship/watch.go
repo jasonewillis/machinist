@@ -196,9 +196,6 @@ func LookOnce(ctx context.Context, github GitHub, watch Watch, now time.Time) (L
 	if watch.Head != "" && pr.HeadRefOid != watch.Head {
 		return leaveOpen(pr, "the branch has commits pushed after the review"), nil
 	}
-	if pr.MergeStateStatus == "DIRTY" {
-		return mergeConflict(pr, baseConflictMessage(watch.BaseBranch)), nil
-	}
 	checks, err := github.Checks(ctx)
 	if err != nil {
 		return waiting(watch), err
@@ -217,6 +214,9 @@ func LookOnce(ctx context.Context, github GitHub, watch Watch, now time.Time) (L
 				Log:     needsAction,
 			}, nil
 		}
+	}
+	if pr.MergeStateStatus == "DIRTY" {
+		return mergeConflict(pr, baseConflictMessage(watch.BaseBranch)), nil
 	}
 	names := make([]string, len(checks))
 	pending := 0

@@ -878,19 +878,24 @@ func TestPRStewardDefersWhenSameScheduleTicketIsWorking(t *testing.T) {
 }
 
 func TestPRStewardLeavesChecksThatRequireHumanActionOpen(t *testing.T) {
-	e, pull, ticket := handedOver(t, true, &protocol.Ship{Verdict: ship.Accepted, Head: "sha1"})
-	e.StewardRetries = 2
-	pull.checks = []ship.Check{
-		{Name: "unit tests", Bucket: "fail", State: "FAILURE"},
-		{Name: "release approval", Bucket: "fail", State: "ACTION_REQUIRED", Link: "https://ci.example.test/1"},
-	}
-	checkPRs(t, e)
-	got := ticketOf(t, e, ticket.ID)
-	if got.State != tickets.StateFailed || got.PRNumber != 42 || got.StewardRetries != 0 || len(pull.merged) != 0 {
-		t.Fatalf("after check: ticket = %+v, merged = %v", got, pull.merged)
-	}
-	message, err := e.Store.LatestMessage(t.Context(), ticket.ID)
-	if err != nil || !strings.Contains(message, `check "release approval" requires human action`) {
-		t.Fatalf("message = %q, err = %v", message, err)
+	for _, mergeState := range []string{"CLEAN", "DIRTY"} {
+		t.Run(mergeState, func(t *testing.T) {
+			e, pull, ticket := handedOver(t, true, &protocol.Ship{Verdict: ship.Accepted, Head: "sha1"})
+			pull.pr.MergeStateStatus = mergeState
+			e.StewardRetries = 2
+			pull.checks = []ship.Check{
+				{Name: "unit tests", Bucket: "fail", State: "FAILURE"},
+				{Name: "release approval", Bucket: "fail", State: "ACTION_REQUIRED", Link: "https://ci.example.test/1"},
+			}
+			checkPRs(t, e)
+			got := ticketOf(t, e, ticket.ID)
+			if got.State != tickets.StateFailed || got.PRNumber != 42 || got.StewardRetries != 0 || len(pull.merged) != 0 {
+				t.Fatalf("after check: ticket = %+v, merged = %v", got, pull.merged)
+			}
+			message, err := e.Store.LatestMessage(t.Context(), ticket.ID)
+			if err != nil || !strings.Contains(message, `check "release approval" requires human action`) {
+				t.Fatalf("message = %q, err = %v", message, err)
+			}
+		})
 	}
 }
