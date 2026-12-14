@@ -14,6 +14,7 @@ import {
   repoFilterLabel, reposOf, runningJobs, toggleQuick, sourceLabel, sortJobs, sourcesOf, ticketsPath,
 } from "./jobs.js";
 import { PRChip } from "./pr-chip.jsx";
+import { RetryAction } from "./retry-job.jsx";
 import { RiskBadge } from "./risk-badge.jsx";
 import { jobHref } from "./routes.js";
 import { Source } from "./source-mark.jsx";
@@ -192,7 +193,7 @@ function GateBadge({ ticket }) {
   </span>;
 }
 
-function JobCard({ ticket, state, showState, progress, now, select }) {
+function JobCard({ ticket, state, showState, progress, now, select, canRetry = false }) {
   const isGate = state === "waiting";
   const pipelineName = ticket.pipeline || ticket.preset || ticket.agent;
   const hasPipeline = Boolean(pipelineName);
@@ -212,12 +213,13 @@ function JobCard({ ticket, state, showState, progress, now, select }) {
       <PRChip ticket={ticket} />
       <RiskBadge ticket={ticket} />
     </div>}
+    {canRetry && state === "failed" && <div className="board-card-actions"><RetryAction ticket={ticket} /></div>}
   </li>;
 }
 
 // JobBoard shows the same jobs as columns, so what is waiting and what is
 // running can be read at a glance. Done is capped to the 20 most recent jobs.
-function JobBoard({ tickets, running, progress, doneTotal, onViewList, bulk }) {
+function JobBoard({ tickets, running, progress, doneTotal, onViewList, bulk, canRetry }) {
   const board = boardOf(tickets, running, { doneLimit: boardDoneLimit });
   const totalDone = typeof doneTotal === "number" ? Math.max(doneTotal, board.done.length) : board.doneTotal;
   const cappedDone = totalDone > board.done.length;
@@ -230,7 +232,7 @@ function JobBoard({ tickets, running, progress, doneTotal, onViewList, bulk }) {
       return <section key={column.key} className="board-column" aria-labelledby={`board-${column.key}`}>
         <h2 id={`board-${column.key}`} className="board-column-head"><span className="board-column-name"><span className="board-dot" data-column={column.key} aria-hidden="true" />{column.label}</span><span className="board-count">{count}</span></h2>
         {cards.length
-          ? <ul className="board-cards">{cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || job.state === "waiting_for_ci"} progress={progress.get(job.ticket.id)} now={now}
+          ? <ul className="board-cards">{cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || job.state === "waiting_for_ci"} progress={progress.get(job.ticket.id)} now={now} canRetry={canRetry}
             select={bulk ? { selectable: canSelectJob(job.ticket, running.has(job.ticket.id)) && !bulk.busy, selected: bulk.selected.has(job.ticket.id), onToggle: bulk.toggle, order: boardOrder } : undefined} />)}</ul>
           : <p className="board-empty">None</p>}
         {column.key === "done" && cappedDone && <div className="board-column-foot">
@@ -663,7 +665,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
       {showBulkBar && <BulkBar count={chosen.length} failedIds={failedIds} allFailedChosen={allFailedChosen} bulk={bulk}
         onRun={() => bulk.run(chosen)} onSelectFailed={() => bulk.setAll(failedIds)} />}
       {shownCount > 0 && (view === "board"
-        ? <JobBoard tickets={boardTickets} running={running} progress={progress} doneTotal={boardDoneTotal} onViewList={() => choose("list")} bulk={canRun ? bulk : undefined} />
+        ? <JobBoard tickets={boardTickets} running={running} progress={progress} doneTotal={boardDoneTotal} onViewList={() => choose("list")} bulk={canRun ? bulk : undefined} canRetry={role !== "viewer"} />
         : <JobList jobs={listJobs} running={running} pagination={pagination} onPrev={() => goToPage(page - 1)} onNext={() => goToPage(page + 1)} bulk={canRun ? bulk : undefined} />)}
     </div>}
   </div>;
