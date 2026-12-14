@@ -216,9 +216,9 @@ func TestWatchingAPullRequest(t *testing.T) {
 		t.Fatalf("pr = %+v, err = %v", pr, err)
 	}
 	// gh exits 8 while checks are pending, and still prints them.
-	github.SetChecks([]map[string]string{{"name": "test", "bucket": "pending", "link": "https://ci/1"}})
+	github.SetChecks([]map[string]string{{"name": "test", "bucket": "pending", "link": "https://ci/1", "state": "IN_PROGRESS"}})
 	checks, err := client.Checks(ctx, "owner/repo", 7)
-	if err != nil || len(checks) != 1 || checks[0] != (Check{Name: "test", Bucket: "pending", Link: "https://ci/1"}) {
+	if err != nil || len(checks) != 1 || checks[0] != (Check{Name: "test", Bucket: "pending", Link: "https://ci/1", State: "IN_PROGRESS"}) {
 		t.Fatalf("checks = %+v, err = %v", checks, err)
 	}
 	github.SetNoChecks()
@@ -241,8 +241,8 @@ func TestWatchingAPullRequest(t *testing.T) {
 	}
 	want := []string{
 		"pr view 7 --repo owner/repo --json number,url,state,mergeStateStatus,headRefOid",
-		"pr checks 7 --repo owner/repo --json name,bucket,link",
-		"pr checks 7 --repo owner/repo --json name,bucket,link",
+		"pr checks 7 --repo owner/repo --json name,bucket,link,state",
+		"pr checks 7 --repo owner/repo --json name,bucket,link,state",
 		"pr update-branch 7 --repo owner/repo",
 		"api --method GET repos/owner/repo",
 		"pr merge 7 --repo owner/repo --merge --delete-branch --match-head-commit sha1",
