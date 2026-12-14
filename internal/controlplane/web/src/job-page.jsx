@@ -5,7 +5,7 @@ import { api, SignedOutError } from "./api.js";
 import { AgentBadges } from "./agent-badge.jsx";
 import { harnessList, labelList, waitingForRunner } from "./agents.js";
 import { State, relativeTime, useNow } from "./display.jsx";
-import { failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, stateLabels } from "./jobs.js";
+import { failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, stateLabels, resumableStep } from "./jobs.js";
 import { RiskBadge } from "./risk-badge.jsx";
 import { jobHref } from "./routes.js";
 import { Source } from "./source-mark.jsx";
@@ -405,24 +405,7 @@ function History({ entries }) {
   </section>;
 }
 
-// resumableStep returns the failed step name when a failed job's latest run
-// failed past checkout and persisted a workspace checkpoint.
-export function resumableStep(state, latestRun, presetSteps = []) {
-  if (state !== "failed" || !latestRun || !latestRun.checkpoint) return "";
-  const stages = latestRun.stages || [];
-  const step = latestRun.failed_step || stages.find(stage => stage.state === "failed" || stage.state === "timed_out")?.name || "";
-  if (!step || step === "checkout") return "";
-  const ordered = presetSteps.length
-    ? presetSteps.map(entry => typeof entry === "string" ? entry : entry.name)
-    : stages.map(stage => stage.name);
-  if (ordered.length > 0) {
-    const index = ordered.indexOf(step);
-    const checkoutIndex = ordered.indexOf("checkout");
-    if (index <= 0) return "";
-    if (checkoutIndex >= 0 && index <= checkoutIndex) return "";
-  }
-  return step;
-}
+export { resumableStep };
 
 // RunAgain starts the pipeline again from its first step, or resumes from a
 // failed step when a saved checkpoint is available.

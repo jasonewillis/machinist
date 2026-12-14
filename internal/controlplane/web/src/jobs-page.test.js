@@ -469,6 +469,164 @@ test("Jobs empty state renders structured panel with role-aware New job CTA, Aut
   assert.match(viewerPanel.textContent, /POST \/machinist\/run/);
 });
 
+test("List view selects ended jobs and starts them again one at a time after a confirm; viewers get no checkboxes", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const tickets = [
+    makeTicket(1, { state: "failed" }),
+    makeTicket(2, { state: "failed" }),
+    makeTicket(3, { state: "working" }),
+  ];
+  const calls = [];
+  let refreshed = 0;
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url, method: options.method || "GET" });
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const render = role => act(async () => root.render(React.createElement(JobsPage, { tickets, runners: [], loaded: true, role, onRetry: () => { refreshed += 1; } })));
+  const click = element => act(async () => { element.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); });
+  const buttonNamed = text => [...document.querySelectorAll("button")].find(button => button.textContent.trim() === text);
+
+  await render("viewer");
+  assert.equal(document.querySelector('input[type="checkbox"]'), null, "viewer sees no checkboxes");
+
+  await render("admin");
+  const boxes = [...document.querySelectorAll("tbody input[type=checkbox]")];
+  assert.equal(boxes.length, 3);
+  assert.equal(boxes.filter(box => box.disabled).length, 1, "the queued job cannot be selected");
+  assert.match(document.querySelector(".bulk-bar").textContent, /2 failed/, "failed jobs are called out even before anything is selected");
+  assert.equal(document.querySelectorAll('tr[data-state="failed"]').length, 2, "failed rows carry the failed marker");
+
+  await click(buttonNamed("Select all failed (2)"));
+  assert.match(document.querySelector(".bulk-bar").textContent, /2 selected/);
+
+  await click(buttonNamed("Run again"));
+  assert.match(document.querySelector(".bulk-bar").textContent, /Run again 2 jobs, one at a time\?/);
+  assert.equal(calls.length, 0, "nothing starts before the confirm");
+
+  await click(buttonNamed("Confirm"));
+  await eventually(() => assert.equal(calls.filter(call => call.url.endsWith("/rerun")).length, 2));
+  assert.deepEqual(calls.map(call => call.method), ["POST", "POST"]);
+  assert.ok(calls.every(call => !call.url.includes("t_0003")), "the queued job was never started");
+  await eventually(() => assert.equal(refreshed, 1));
+  assert.match(document.querySelector(".bulk-results").textContent, /2 of 2 started/);
+});
+
+test("Board cards get the same checkboxes and failed cue, and Select all failed works without leaving the Board", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("board");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const tickets = [makeTicket(1, { state: "failed" }), makeTicket(2, { state: "failed" }), makeTicket(3, { state: "done" })];
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url, method: options.method || "GET" });
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  await act(async () => root.render(React.createElement(JobsPage, { tickets, runners: [], loaded: true, role: "admin", onRetry() {} })));
+  const click = element => act(async () => { element.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); });
+  const buttonNamed = text => [...document.querySelectorAll("button")].find(button => button.textContent.trim() === text);
+
+  assert.equal(document.querySelectorAll(".board-card").length, 3);
+  assert.equal(document.querySelectorAll('.board-card[data-state="failed"]').length, 2, "failed cards are marked");
+  assert.equal(document.querySelectorAll(".board-card-select").length, 3);
+  assert.match(document.querySelector(".bulk-bar").textContent, /2 failed/);
+
+  await click(buttonNamed("Select all failed (2)"));
+  assert.match(document.querySelector(".bulk-bar").textContent, /2 selected/);
+  assert.equal([...document.querySelectorAll(".board-card-select")].filter(box => box.checked).length, 2);
+  await click(buttonNamed("Run again"));
+  await click(buttonNamed("Confirm"));
+  await eventually(() => assert.equal(calls.filter(call => call.url.endsWith("/rerun")).length, 2));
+});
+
+test("Shift-click ticks a run of jobs and Escape backs out, first of the question and then of the selection", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const tickets = [1, 2, 3, 4, 5].map(index => makeTicket(index, { state: "failed" }));
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({}) });
+  await act(async () => root.render(React.createElement(JobsPage, { tickets, runners: [], loaded: true, role: "admin", onRetry() {} })));
+  const press = (element, init = {}) => act(async () => { element.dispatchEvent(new window.MouseEvent("click", { bubbles: true, ...init })); });
+  const boxes = () => [...document.querySelectorAll("tbody input[type=checkbox]")];
+  const buttonNamed = text => [...document.querySelectorAll("button")].find(button => button.textContent.trim() === text);
+  const escape = () => act(async () => { window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+
+  await press(boxes()[1]);
+  await press(boxes()[3], { shiftKey: true });
+  assert.deepEqual(boxes().map(box => box.checked), [false, true, true, true, false], "the run from the second to the fourth job is ticked");
+  assert.match(document.querySelector(".bulk-bar").textContent, /3 selected/);
+
+  await press(buttonNamed("Run again"));
+  assert.match(document.querySelector(".bulk-bar").textContent, /one at a time\?/);
+  await escape();
+  assert.doesNotMatch(document.querySelector(".bulk-bar").textContent, /one at a time\?/, "first Escape drops the question");
+  assert.match(document.querySelector(".bulk-bar").textContent, /3 selected/, "and keeps the selection");
+  await escape();
+  assert.deepEqual(boxes().map(box => box.checked), [false, false, false, false, false], "second Escape clears the selection");
+});
+
+test("Several status filters can be on, and they stay on after the page is shown again", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("board");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  let root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const tickets = [makeTicket(1, { state: "failed" }), makeTicket(2, { state: "done" }), makeTicket(3, { state: "cancelled" })];
+  const show = () => act(async () => root.render(React.createElement(JobsPage, { tickets, runners: [], loaded: true, role: "admin", onRetry() {} })));
+  const click = element => act(async () => { element.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); });
+  const chip = key => document.querySelector(`.filter-chip[data-filter="${key}"]`);
+  await show();
+  assert.equal(document.querySelectorAll(".board-card").length, 3);
+  await click(chip("failed"));
+  await click(chip("done"));
+  assert.equal(chip("failed").getAttribute("aria-pressed"), "true");
+  assert.equal(chip("done").getAttribute("aria-pressed"), "true");
+  assert.equal(document.querySelectorAll(".board-card").length, 2, "failed and done jobs show, cancelled does not");
+
+  await act(async () => root.unmount());
+  root = createRoot(document.getElementById("root"));
+  await show();
+  assert.equal(chip("failed").getAttribute("aria-pressed"), "true", "the choice is kept");
+  assert.equal(document.querySelectorAll(".board-card").length, 2);
+
+  await click(chip("failed"));
+  assert.equal(document.querySelectorAll(".board-card").length, 1, "turning one off keeps the other");
+  await click([...document.querySelectorAll(".filter-chip")].find(button => button.textContent.startsWith("All")));
+  assert.equal(document.querySelectorAll(".board-card").length, 3);
+  assert.equal(localStorage.getItem("machinist-jobs-quick"), null, "All clears the saved choice");
+});
+
 function repoTicket(index, repo, state = "failed") {
   return { ...makeTicket(index, { state, source: "web" }), repo };
 }

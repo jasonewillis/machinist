@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { boardDoneLimit, boardOf, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, normalizeRepos, quickCounts, repoFilterLabel, reposOf, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
+import { boardDoneLimit, boardOf, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, normalizeRepos, quickCounts, repoFilterLabel, reposOf, runningJobs, sortJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
 
 test("ticket states read as the UI's job states, keeping waiting and pr_ready distinct from done", () => {
   assert.equal(jobState({ state: "working" }), "queued");
@@ -300,4 +300,19 @@ test("merge gate helpers normalize risk levels, decisions, and absent verdicts",
   });
   assert.equal(mergeGate({}), null);
   assert.equal(mergeGate({ merge_gate_decision: "", merge_gate_risk: "  ", merge_gate_reason: "  " }), null);
+});
+
+test("sortJobs orders List jobs by a column and keeps empty values last", () => {
+  const jobs = [
+    { id: "a", created_at: "2026-11-17T10:00:00Z", updated_at: "2026-11-17T10:00:00Z", merge_gate_risk: "high", pr_number: 9 },
+    { id: "b", created_at: "2026-11-17T11:00:00Z", updated_at: "2026-11-17T13:00:00Z", merge_gate_risk: "low", pr_number: 2 },
+    { id: "c", created_at: "2026-11-17T12:00:00Z", updated_at: "2026-11-17T12:00:00Z" },
+  ];
+  const ids = (column, direction) => sortJobs(jobs, column, direction).map(job => job.id);
+  assert.deepEqual(ids("risk", "asc"), ["b", "a", "c"]);
+  assert.deepEqual(ids("risk", "desc"), ["a", "b", "c"]);
+  assert.deepEqual(ids("updated", "desc"), ["b", "c", "a"]);
+  assert.deepEqual(ids("pr", "asc"), ["b", "a", "c"]);
+  assert.deepEqual(ids("", "asc"), ["c", "b", "a"]);
+  assert.deepEqual(jobs.map(job => job.id), ["a", "b", "c"]);
 });

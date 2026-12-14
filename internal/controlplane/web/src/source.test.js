@@ -18,7 +18,7 @@ async function load(context, file) {
 test("the jobs list shows each job's source and its pull request as a chip", { timeout: 30000 }, async context => {
   const { JobsPage } = await load(context, "/src/jobs-page.jsx");
   const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => "list", setItem() {} } });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: key => key === "machinist-jobs-view" ? "list" : null, setItem() {}, removeItem() {} } });
   context.after(() => saved ? Object.defineProperty(globalThis, "localStorage", saved) : delete globalThis.localStorage);
   const list = renderToStaticMarkup(React.createElement(JobsPage, { tickets: [fromLinear, fromCurl], runners: [], loaded: true }));
 

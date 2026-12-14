@@ -84,6 +84,39 @@ export function newestFirst(tickets = []) {
   return [...tickets].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || (a.id < b.id ? 1 : -1));
 }
 
+// jobSortColumns are the List columns a person can sort by. Each value reads
+// one job; a missing value sorts last whichever way the column runs.
+const riskRank = { low: 1, medium: 2, high: 3 };
+export const jobSortColumns = {
+  job: ticket => (ticket?.title || ticket?.id || "").toLowerCase(),
+  source: ticket => (ticket?.source || "").toLowerCase(),
+  repo: ticket => (ticket?.repo || "").toLowerCase(),
+  pipeline: ticket => (ticket?.pipeline || ticket?.preset || ticket?.agent || "").toLowerCase(),
+  pr: ticket => (Number.isFinite(ticket?.pr_number) && ticket.pr_number > 0 ? ticket.pr_number : null),
+  risk: ticket => riskRank[mergeGateRisk(ticket)?.level] ?? null,
+  status: ticket => ticket?.state || "",
+  updated: ticket => {
+    const at = Date.parse(ticket?.updated_at);
+    return Number.isFinite(at) ? at : null;
+  },
+};
+
+// sortJobs orders jobs by one List column. Without a column it keeps newest
+// first, the List's default. Ties fall back to newest first so the order is stable.
+export function sortJobs(tickets = [], column = "", direction = "asc") {
+  const read = jobSortColumns[column];
+  if (!read) return newestFirst(tickets);
+  const sign = direction === "desc" ? -1 : 1;
+  return newestFirst(tickets).sort((a, b) => {
+    const x = read(a);
+    const y = read(b);
+    const emptyX = x === null || x === "";
+    const emptyY = y === null || y === "";
+    if (emptyX || emptyY) return emptyX === emptyY ? 0 : emptyX ? 1 : -1;
+    return x === y ? 0 : (x < y ? -sign : sign);
+  });
+}
+
 export function formatDuration(milliseconds) {
   if (!Number.isFinite(milliseconds) || milliseconds < 0) return "";
   const seconds = Math.floor(milliseconds / 1000);
@@ -252,7 +285,8 @@ export function ticketsPath({ view = "board", source = "", repos = [], quick = "
   const params = new URLSearchParams();
   if (source) params.set("source", source);
   for (const repo of repos) if (repo) params.append("repo", repo);
-  if (quick && quickFilterStates[quick]) params.set("state", quickFilterStates[quick]);
+  const quickStates = [...new Set(quickKeys(quick).flatMap(key => (quickFilterStates[key] || "").split(",")).filter(Boolean))];
+  if (quickStates.length) params.set("state", quickStates.join(","));
   if (view === "board") {
     params.set("view", "board");
     params.set("done_limit", String(doneLimit));
@@ -277,8 +311,23 @@ export function paginationOf({ total = 0, offset = 0, count = 0, pageSize = list
   return { page, totalPages, start, end, total, hasPrev, hasNext };
 }
 
+// quickKeys splits the chosen quick filters. Several can be on at once; they
+// are kept as one comma-separated string so the rest of the page treats the
+// choice as a single value.
+export function quickKeys(quick = "") {
+  return String(quick || "").split(",").filter(Boolean);
+}
+
+// toggleQuick turns one quick filter on or off, keeping the others.
+export function toggleQuick(quick = "", key = "") {
+  const keys = quickKeys(quick);
+  return (keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key]).join(",");
+}
+
 export function matchesQuick(ticket, running, quick) {
   if (!quick) return true;
+  const keys = quickKeys(quick);
+  if (keys.length > 1) return keys.some(key => matchesQuick(ticket, running, key));
   if (quick === "needs_person") return ticket.state === "pr_ready" || ticket.state === "waiting";
   if (quick === "done") return ticket.state === "done" || ticket.state === "pr_ready";
   return jobState(ticket, running) === quick;
@@ -343,4 +392,23 @@ export function mergeGate(ticket) {
   const reason = typeof ticket?.merge_gate_reason === "string" ? ticket.merge_gate_reason.trim() : "";
   if (!decision && !risk && !reason) return null;
   return { decision, risk, reason };
+}
+
+// resumableStep returns the failed step name when a failed job's latest run
+// failed past checkout and persisted a workspace checkpoint.
+export function resumableStep(state, latestRun, presetSteps = []) {
+  if (state !== "failed" || !latestRun || !latestRun.checkpoint) return "";
+  const stages = latestRun.stages || [];
+  const step = latestRun.failed_step || stages.find(stage => stage.state === "failed" || stage.state === "timed_out")?.name || "";
+  if (!step || step === "checkout") return "";
+  const ordered = presetSteps.length
+    ? presetSteps.map(entry => typeof entry === "string" ? entry : entry.name)
+    : stages.map(stage => stage.name);
+  if (ordered.length > 0) {
+    const index = ordered.indexOf(step);
+    const checkoutIndex = ordered.indexOf("checkout");
+    if (index <= 0) return "";
+    if (checkoutIndex >= 0 && index <= checkoutIndex) return "";
+  }
+  return step;
 }
