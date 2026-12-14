@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -462,6 +463,9 @@ func EffectiveRunsOn(preset factory.Preset, ticketRunsOn []string) []string {
 // (an empty runs_on matches any runner). A probed runner, one that said which
 // harnesses it has, also gets only jobs whose preset's agents it can run.
 func (e *Engine) Assign(ctx context.Context, runnerName string, harnesses, labels []string, probed bool) (*runner.RunRequest, error) {
+	if _, err := os.Stat(brakeFile); err == nil {
+		return nil, nil // braked: queued jobs stay queued
+	}
 	e.mu.RLock()
 	current := e.snapshotLocked()
 	pinned := maps.Clone(e.pinned)
@@ -1356,3 +1360,7 @@ func HasAll(have, want []string) bool {
 	}
 	return true
 }
+
+// brakeFile, while it exists, stops Assign handing out work.
+// ponytail: fixed path; make it configurable if more than one factory shares a host.
+var brakeFile = "/run/factory-stop"
