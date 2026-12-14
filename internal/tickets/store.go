@@ -1952,8 +1952,12 @@ func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments [
 		}
 		checkpointRunID := ""
 		if fromStep != "" {
-			checkpointRunID, _, err = latestCheckpoint(ctx, tx, ticketID)
+			var cp *protocol.Checkpoint
+			checkpointRunID, cp, err = latestCheckpoint(ctx, tx, ticketID)
 			if err != nil {
+				return err
+			}
+			if err = checkCheckpointReplay(ctx, tx, checkpointRunID, cp.FailedStep); err != nil {
 				return err
 			}
 		}
