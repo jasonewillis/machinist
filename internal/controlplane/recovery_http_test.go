@@ -105,4 +105,30 @@ func TestAssistedRecoveryHTTPKeepsCheckpointAndReviewedInstruction(t *testing.T)
 		!strings.Contains(resumed.Prompt, request["recovery_instruction"]) {
 		t.Fatal("resumed assignment did not preserve the reviewed instruction and checkpoint")
 	}
+	// The compatible runner stopped at ref verification before restoring
+	// anything. This is a recorded outcome, not a reason to lose the old work.
+	stopped := protocol.Completion{State: tickets.RunFailed, FailedStep: "checkout", Error: "the saved checkout no longer matches"}
+	if res, body := f.call(t, http.MethodPost, "/api/v1/runs/"+resumed.RunID+"/complete", f.token, stopped); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("complete stopped recovery: status=%d: %s", res.StatusCode, body)
+	}
+	res, body = f.call(t, http.MethodGet, path, f.token, nil)
+	var recoveryDetail struct {
+		Recovery tickets.Recovery `json:"recovery"`
+		Runs     []tickets.Run    `json:"runs"`
+	}
+	if res.StatusCode != http.StatusOK || json.Unmarshal(body, &recoveryDetail) != nil ||
+		recoveryDetail.Recovery.Action != "investigate" || recoveryDetail.Recovery.Eligible ||
+		recoveryDetail.Recovery.RunID != resumed.RunID || recoveryDetail.Recovery.PreservedCheckpointRunID != run.RunID ||
+		len(recoveryDetail.Runs) != 2 || !recoveryDetail.Runs[0].Checkpoint || recoveryDetail.Runs[1].Checkpoint {
+		t.Fatalf("failed assisted recovery should show historical evidence only: %d %s", res.StatusCode, body)
+	}
+	res, body = f.call(t, http.MethodPost, path+"/rerun", f.token, request)
+	if res.StatusCode < 400 {
+		t.Fatalf("old recovery attempt was accepted: %d %s", res.StatusCode, body)
+	}
+	tick()
+	if result, payload := poll("local", true); result.StatusCode != http.StatusNoContent {
+		t.Fatalf("unexpected job after refusing replay of old source: %d %s", result.StatusCode, payload)
+	}
+
 }

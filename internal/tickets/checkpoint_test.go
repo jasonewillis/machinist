@@ -190,6 +190,91 @@ func setupResumedRun(t *testing.T, store *Store, sourceKey string) (Ticket, Run,
 	return ticket, run1, claim2.Run
 }
 
+func TestAssistedRecoveryPreservesSourceWhenNoReplacement(t *testing.T) {
+	for _, status := range []string{RunFailed, RunTimedOut} {
+		t.Run(status, func(t *testing.T) {
+			store := openStore(t)
+			ctx := t.Context()
+			ticket, source, attempt := setupResumedRun(t, store, "api:preserve:"+status)
+			now := store.now().Add(DefaultCheckpointRetention + time.Hour)
+			store.SetClock(func() time.Time { return now })
+			assertSaved := func() {
+				t.Helper()
+				cp, err := store.RunCheckpoint(ctx, source.ID)
+				if err != nil || string(cp.Patch) != "patch-bytes" {
+					t.Fatalf("reviewed source checkpoint = (%+v, %v)", cp, err)
+				}
+			}
+			prune := func(want int64) {
+				t.Helper()
+				got, err := store.PruneRunBlobs(ctx, RetentionPolicy{})
+				if err != nil || got.Checkpoints != want {
+					t.Fatalf("PruneRunBlobs = (%+v, %v), want %d checkpoints pruned", got, err, want)
+				}
+			}
+			prune(0)
+			assertSaved() // An in-flight attempt still needs the old checkpoint.
+			_, _, err := store.CompleteRun(ctx, RunCompletion{
+				RunID: attempt.ID, Status: status, FailedStep: "checkout",
+			}, completeTo(StateFailed))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertSaved()
+			prune(0) // Retention starts again at the unsuccessful assisted attempt.
+			assertSaved()
+			if _, _, err := store.LatestCheckpoint(ctx, ticket.ID); !errors.Is(err, ErrNoCheckpoint) {
+				t.Fatalf("LatestCheckpoint = %v; source must be available only as evidence", err)
+			}
+			plan, err := store.Recovery(ctx, ticket.ID)
+			if err != nil || plan.Eligible || plan.Action != "investigate" || plan.RunID != attempt.ID ||
+				plan.PreservedCheckpointRunID != source.ID {
+				t.Fatalf("recovery plan = (%+v, %v), want investigation with original evidence", plan, err)
+			}
+			for _, id := range []string{source.ID, attempt.ID} {
+				if _, err := store.Recover(ctx, ticket.ID, "alice", id, "review", "Rechecked the runner.", "Try review."); err == nil {
+					t.Fatalf("second recovery was accepted for %q", id)
+				}
+			}
+			now = now.Add(DefaultCheckpointRetention + time.Hour)
+			prune(1)
+			if _, err := store.RunCheckpoint(ctx, source.ID); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("checkpoint after retention = %v, want ErrNotFound", err)
+			}
+			plan, err = store.Recovery(ctx, ticket.ID)
+			if err != nil || plan.Eligible || plan.Action != "investigate" || plan.PreservedCheckpointRunID != "" {
+				t.Fatalf("recovery after retention = (%+v, %v), want investigation with no checkpoint", plan, err)
+			}
+		})
+	}
+}
+
+func TestFailedAssistedRecoveryKeepsReplacementCheckpoint(t *testing.T) {
+	store := openStore(t)
+	ctx := t.Context()
+	ticket, source, attempt := setupResumedRun(t, store, "api:replaced-checkpoint")
+	replacement := &protocol.Checkpoint{
+		FailedStep: "review", HeadSHA: "abc123", BaseSHA: "000base123",
+		BaseRef: "origin/HEAD", Patch: []byte("replacement"),
+	}
+	_, _, err := store.CompleteRun(ctx, RunCompletion{
+		RunID: attempt.ID, Status: RunTimedOut, FailedStep: "review", Checkpoint: replacement,
+	}, completeTo(StateFailed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RunCheckpoint(ctx, source.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("old checkpoint = %v, want ErrNotFound", err)
+	}
+	if id, cp, err := store.LatestCheckpoint(ctx, ticket.ID); err != nil || id != attempt.ID || string(cp.Patch) != "replacement" {
+		t.Fatalf("new checkpoint = (%s, %+v, %v)", id, cp, err)
+	}
+	plan, err := store.Recovery(ctx, ticket.ID)
+	if err != nil || plan.Eligible || plan.Action != "investigate" || plan.PreservedCheckpointRunID != "" {
+		t.Fatalf("replacement recovery plan = (%+v, %v), want investigation without retrying the same step", plan, err)
+	}
+}
+
 func TestResumedRunWithMidRunInputClearsCheckpointFields(t *testing.T) {
 	store := openStore(t)
 	ticket, _, run2 := setupResumedRun(t, store, "api:resume-mid-input")

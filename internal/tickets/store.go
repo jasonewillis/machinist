@@ -2657,7 +2657,20 @@ func (s *Store) CompleteRun(ctx context.Context, completion RunCompletion, decid
 		if transition.State != StateDone && transition.State != StateCancelled {
 			if (status == RunWaiting && transition.State == StateWaiting) ||
 				((status == RunFailed || status == RunTimedOut) && transition.State == StateFailed) {
-				if err = deleteTicketCheckpoints(ctx, tx, ticket.ID, run.ID); err != nil {
+				keepRunID := run.ID
+				if transition.State == StateFailed && completion.Checkpoint == nil {
+					// Checkout verification can stop assisted recovery before it
+					// restores work. Keep that exact source as historical evidence;
+					// only the newest run's own checkpoint can be resumed.
+					saved, err := recordedRecoverySource(ctx, tx, ticket.ID, run.CheckpointRunID)
+					if err != nil {
+						return err
+					}
+					if saved {
+						keepRunID = run.CheckpointRunID
+					}
+				}
+				if err = deleteTicketCheckpoints(ctx, tx, ticket.ID, keepRunID); err != nil {
 					return err
 				}
 			} else if terminalRunStatus(status) || transition.State != StateWorking {

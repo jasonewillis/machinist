@@ -1,6 +1,7 @@
 package tickets
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -494,6 +495,47 @@ func TestPruneRunBlobsRetentionAndProtections(t *testing.T) {
 	}
 	if n := countRow("run_activity_events", oldPRReadyRun); n != 2 {
 		t.Fatalf("active pr_ready events pruned under custom TTL")
+	}
+}
+
+func TestCheckpointPruneSkipsLockedTicketInPostgres(t *testing.T) {
+	store := openStore(t)
+	if store.dialect != dialectPostgres {
+		t.Skip("requires PostgreSQL row locks")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ticket := createTicket(t, store, "api:expired-locked-checkpoint")
+	source := claimRun(t, store, ticket).Run
+	if _, _, err := store.CompleteRun(ctx, RunCompletion{
+		RunID: source.ID, Status: RunTimedOut, FailedStep: "review", Checkpoint: testCheckpoint("review"),
+	}, completeTo(StateFailed)); err != nil {
+		t.Fatal(err)
+	}
+	now := store.now().Add(DefaultCheckpointRetention + time.Hour)
+	store.SetClock(func() time.Time { return now })
+	// Recover holds this lock from eligibility check through the new state
+	// and source-ref write. Pruning must not take the saved work in between.
+	err := store.inTx(ctx, func(tx querier) error {
+		if _, err := store.loadTicketForUpdate(ctx, tx, ticket.ID); err != nil {
+			return err
+		}
+		got, err := store.PruneRunBlobs(ctx, RetentionPolicy{})
+		if err != nil {
+			return err
+		}
+		if got.Checkpoints != 0 {
+			t.Errorf("PruneRunBlobs deleted %d checkpoints from a locked ticket", got.Checkpoints)
+		}
+		assertCheckpointExists(t, store, source.ID, true)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.PruneRunBlobs(ctx, RetentionPolicy{})
+	if err != nil || got.Checkpoints != 1 {
+		t.Fatalf("PruneRunBlobs after release = (%+v, %v), want one expired checkpoint", got, err)
 	}
 }
 

@@ -123,3 +123,6 @@ An eligible assisted restart is scoped to the reviewed run and checkpoint and
 uses a compatible local runner that checks the refs before restoring saved
 work. Older runners and Docker/Kubernetes image executors cannot claim these
 restarts. A queued restart waits until a compatible runner is available.
+If that attempt fails before saving a new checkpoint, the previous checkpoint
+remains in run history for inspection and expires under the normal checkpoint
+retention period measured from the failed attempt. It cannot be retried again.

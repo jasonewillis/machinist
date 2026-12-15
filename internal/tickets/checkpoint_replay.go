@@ -64,16 +64,30 @@ func checkPublishRetry(ctx context.Context, q querier, runID, failedStep string,
 
 // Recovery describes the bounded, operator-assisted checkpoint path.
 type Recovery struct {
-	Eligible bool   `json:"eligible"`
-	Action   string `json:"action"`
-	Reason   string `json:"reason"`
-	RunID    string `json:"run_id,omitempty"`
-	Step     string `json:"step,omitempty"`
-	Status   string `json:"status,omitempty"`
+	Eligible                 bool   `json:"eligible"`
+	Action                   string `json:"action"`
+	Reason                   string `json:"reason"`
+	RunID                    string `json:"run_id,omitempty"`
+	Step                     string `json:"step,omitempty"`
+	Status                   string `json:"status,omitempty"`
+	PreservedCheckpointRunID string `json:"preserved_checkpoint_run_id,omitempty"`
 }
 
 func recoveryGateHeld(ticket Ticket) bool {
 	return ticket.Gate != nil && (ticket.Gate.Decision == GateDecisionDenied || ticket.Gate.Decision == GateDecisionTimedOut)
+}
+
+// recordedRecoverySource reports whether the reviewed source checkpoint still exists.
+func recordedRecoverySource(ctx context.Context, q querier, ticketID, runID string) (bool, error) {
+	if runID == "" {
+		return false, nil
+	}
+	var found bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM run_checkpoints cp JOIN ticket_entries e ON e.source_key='recovery:' || cp.run
+		WHERE cp.run=? AND e.ticket_id=? AND e.kind='recovery_instruction'
+	)`, runID, ticketID).Scan(&found)
+	return found, err
 }
 
 func recoveryDecision(ctx context.Context, q querier, ticket Ticket) (Recovery, error) {
@@ -87,8 +101,8 @@ func recoveryDecision(ctx context.Context, q querier, ticket Ticket) (Recovery, 
 	if recoveryGateHeld(ticket) {
 		return hold("The job stopped at an approval gate. Resolve that decision before starting more work.")
 	}
-	var id, status, step, resumed string
-	err := q.QueryRowContext(ctx, `SELECT id,status,COALESCE(failed_step,''),COALESCE(resume_from_step,'') FROM runs WHERE ticket_id=? ORDER BY seq DESC,id DESC LIMIT 1`, ticket.ID).Scan(&id, &status, &step, &resumed)
+	var id, status, step, resumed, source string
+	err := q.QueryRowContext(ctx, `SELECT id,status,COALESCE(failed_step,''),COALESCE(resume_from_step,''),COALESCE(checkpoint_run_id,'') FROM runs WHERE ticket_id=? ORDER BY seq DESC,id DESC LIMIT 1`, ticket.ID).Scan(&id, &status, &step, &resumed, &source)
 	if errors.Is(err, sql.ErrNoRows) {
 		return hold("No failed run is available.")
 	}
@@ -106,6 +120,16 @@ func recoveryDecision(ctx context.Context, q querier, ticket Ticket) (Recovery, 
 	}
 	cp, err := loadRunCheckpoint(ctx, q, id)
 	if errors.Is(err, ErrNotFound) {
+		saved, err := recordedRecoverySource(ctx, q, ticket.ID, source)
+		if err != nil {
+			return Recovery{}, err
+		}
+		if saved {
+			return Recovery{
+				Action: "investigate", RunID: id, Step: step, Status: status, PreservedCheckpointRunID: source,
+				Reason: "This recovery attempt did not save a new checkpoint. The previous checkpoint is still available in run history for inspection, not for retry.",
+			}, nil
+		}
 		return investigate("No saved checkpoint is available; review the job before revising it.")
 	}
 	if err != nil {
