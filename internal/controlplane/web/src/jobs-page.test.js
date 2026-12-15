@@ -150,7 +150,8 @@ test("Board caps Done to 20 cards, keeps Queued and Running uncapped, and jumps 
   assert.equal(document.querySelectorAll('[aria-labelledby="board-queued"] .board-card').length, 12, "all Queued jobs stay visible");
   assert.equal(document.querySelectorAll('[aria-labelledby="board-running"] .board-card').length, 11, "all Running jobs stay visible");
   assert.equal(document.querySelector('#board-done .board-count').textContent, "172");
-  assert.match(document.querySelector(".board-column-summary").textContent, /Showing 20 of 43|Showing 20 of 172/);
+  assert.match(document.querySelector('[aria-labelledby="board-failed"] .board-column-summary').textContent, /Showing 20 of 43/);
+  assert.match(document.querySelector('[aria-labelledby="board-done"] .board-column-summary').textContent, /Showing 20 of 172/);
 
   // Footer button switches to List view and fetches page 1 (limit=50&offset=0).
   assert.equal(document.querySelector("#board-failed .board-count").textContent, "43");
@@ -165,7 +166,7 @@ test("Board caps Done to 20 cards, keeps Queued and Running uncapped, and jumps 
   await act(async () => clearFilter.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
   await eventually(() => assert.equal(document.querySelector("#board-done .board-count").textContent, "172"));
   const viewAll = document.querySelector('[aria-labelledby="board-done"] .board-view-all');
-  assert.equal(viewAll.textContent, "View all in List");
+  assert.equal(viewAll.textContent, "Browse jobs in List");
   await act(async () => viewAll.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
 
   await eventually(() => assert.equal(document.querySelectorAll("table.jobs tbody tr").length, 50));

@@ -252,3 +252,10 @@ internal/protocol      wire types shared between control plane and runners
 internal/triggers      cron schedule parsing
 internal/updater       self-update for stable and nightly releases
 ```
+
+
+The Jobs board can request `view=board&split_failed=1` to get separate
+bounded Failed and Done lanes. The existing `done_limit` caps each lane
+in that mode. The response preserves the combined terminal `done_total`
+and adds `failed_total`; without the opt-in it keeps the single legacy
+terminal page. The board computes navigation hints, not mutation eligibility.

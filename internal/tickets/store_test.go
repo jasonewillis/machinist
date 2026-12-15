@@ -921,7 +921,7 @@ func TestListBoardTicketsCapsDoneTo20AndKeepsActiveUncapped(t *testing.T) {
 		}
 	}
 
-	page, err := store.ListBoardTickets(t.Context(), TicketFilter{}, DefaultBoardDoneLimit)
+	page, err := store.ListBoardTickets(t.Context(), TicketFilter{}, DefaultBoardDoneLimit, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -217,8 +217,8 @@ test("boardOf caps Done to the 20 most recent finished jobs while keeping Queued
 });
 
 test("ticketsPath builds board and paginated list queries with filters", () => {
-  assert.equal(ticketsPath({ view: "board" }), "/api/v1/tickets?view=board&done_limit=20");
-  assert.equal(ticketsPath({ view: "board", source: "linear", quick: "failed" }), "/api/v1/tickets?source=linear&state=failed&view=board&done_limit=20");
+  assert.equal(ticketsPath({ view: "board" }), "/api/v1/tickets?view=board&done_limit=20&split_failed=1");
+  assert.equal(ticketsPath({ view: "board", source: "linear", quick: "failed" }), "/api/v1/tickets?source=linear&state=failed&view=board&done_limit=20&split_failed=1");
   assert.equal(ticketsPath({ view: "list", page: 0 }), `/api/v1/tickets?limit=${listPageSize}&offset=0`);
   assert.equal(ticketsPath({ view: "list", page: 4, pageSize: 50 }), "/api/v1/tickets?limit=50&offset=200");
   assert.equal(ticketsPath({ view: "list", page: 1, pageSize: 25, source: "api", quick: "done" }), "/api/v1/tickets?source=api&state=done%2Cpr_ready&limit=25&offset=25");

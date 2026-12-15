@@ -29,8 +29,8 @@ function savedView() {
 function NextAction({ ticket, state }) {
   const action = jobNextAction(ticket, state);
   if (!action) return null;
-  const toPR = ["pr", "wait", "resolved"].includes(action.key) && ticket.pr_number;
-  const href = toPR ? prLink(ticket) : jobHref(ticket.id);
+  const toPR = ["pr", "wait", "resolved"].includes(action.key) ? prLink(ticket) : "";
+  const href = toPR || jobHref(ticket.id);
   return <div className="job-next-action" data-action={action.key}>
     <a href={href} target={toPR ? "_blank" : undefined} rel={toPR ? "noreferrer" : undefined}>{action.label}</a>
     <span>{action.reason}</span>
@@ -120,7 +120,7 @@ function JobCard({ ticket, state, showState, progress, now }) {
 }
 
 // JobBoard shows the same jobs as columns, so what is waiting and what is
-// running can be read at a glance. Done is capped to the 20 most recent jobs.
+// running can be read at a glance. Done and Failed are separately bounded.
 function JobBoard({ tickets, running, progress, doneTotal, failedTotal, onViewList }) {
   const board = boardOf(tickets, running, { doneLimit: boardDoneLimit });
   const now = useNow(board.running.length > 0);
@@ -137,7 +137,7 @@ function JobBoard({ tickets, running, progress, doneTotal, failedTotal, onViewLi
           : <p className="board-empty">None</p>}
         {["done", "failed"].includes(column.key) && count > cards.length && <div className="board-column-foot">
           <span className="board-column-summary">Showing {cards.length} of {count}</span>
-          <button type="button" className="board-view-all" onClick={() => onViewList(column.key)}>View all in List</button>
+          <button type="button" className="board-view-all" onClick={() => onViewList(column.key)}>{column.key === "failed" ? "View all failed jobs" : "Browse jobs in List"}</button>
         </div>}
       </section>;
     })}

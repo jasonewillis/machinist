@@ -168,7 +168,11 @@ func TestListTicketsPaginationAndBoardView(t *testing.T) {
 
 	// Board view returns all 3 active tickets (even though older than 200 finished jobs)
 	// plus 20 tickets from each terminal lane, with accurate totals.
-	board := getPage("?view=board")
+	legacy := getPage("?view=board")
+	if legacy.FailedTotal != nil || len(legacy.Tickets) != 23 || legacy.DoneTotal == nil || *legacy.DoneTotal != 207 {
+		t.Fatalf("legacy board contract changed: %+v", legacy)
+	}
+	board := getPage("?view=board&split_failed=1")
 	if board.DoneTotal == nil || *board.DoneTotal != 207 || board.FailedTotal == nil || *board.FailedTotal != 103 || board.DoneLimit == nil || *board.DoneLimit != 20 || !board.HasMore {
 		t.Fatalf("board = done_total=%v done_limit=%v has_more=%v", board.DoneTotal, board.DoneLimit, board.HasMore)
 	}

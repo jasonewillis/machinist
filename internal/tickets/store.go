@@ -1474,8 +1474,9 @@ func (s *Store) ListTicketsPage(ctx context.Context, filter TicketFilter) (Ticke
 
 // ListBoardTickets returns every matching active (queued, running, waiting, or
 // in-review) ticket uncapped, plus one bounded page for each of the
-// Done and Failed columns. A busy Done column must not bury failures.
-func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneLimit int) (TicketPage, error) {
+// Done and Failed columns when splitFailed is requested. Legacy callers still
+// receive a single bounded page of terminal jobs.
+func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneLimit int, splitFailed bool) (TicketPage, error) {
 	if doneLimit <= 0 {
 		doneLimit = DefaultBoardDoneLimit
 	}
@@ -1496,28 +1497,36 @@ func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneL
 			return err
 		}
 
-		loadLane := func(predicate string) ([]Ticket, int, error) {
-			laneWhere := predicate + " AND (" + where + ")"
-			var total int
-			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tickets WHERE "+laneWhere, args...).Scan(&total); err != nil {
-				return nil, 0, err
-			}
+		const terminal = "state NOT IN ('working','waiting','pr_ready')"
+		var finishedTotal, failedCount int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(SUM(CASE WHEN state='failed' THEN 1 ELSE 0 END), 0) FROM tickets WHERE "+terminal+" AND ("+where+")", args...).Scan(&finishedTotal, &failedCount); err != nil {
+			return err
+		}
+		loadLane := func(predicate string) ([]Ticket, error) {
 			laneArgs := append(append([]any{}, args...), doneLimit)
-			rows, err := tx.QueryContext(ctx, "SELECT "+ticketColumns+" FROM tickets WHERE "+laneWhere+" ORDER BY updated_at DESC, id DESC LIMIT ?", laneArgs...)
+			rows, err := tx.QueryContext(ctx, "SELECT "+ticketColumns+" FROM tickets WHERE "+predicate+" AND ("+where+") ORDER BY updated_at DESC, id DESC LIMIT ?", laneArgs...)
 			if err != nil {
-				return nil, 0, err
+				return nil, err
 			}
 			defer rows.Close()
-			found, err := scanTickets(rows)
-			return found, total, err
+			return scanTickets(rows)
 		}
-		done, doneTotal, err := loadLane("state NOT IN ('working','waiting','pr_ready','failed')")
+		donePredicate := terminal
+		if splitFailed {
+			donePredicate += " AND state<>'failed'"
+		}
+		done, err := loadLane(donePredicate)
 		if err != nil {
 			return err
 		}
-		failed, failedTotal, err := loadLane("state='failed'")
-		if err != nil {
-			return err
+		var failed []Ticket
+		var failedTotal *int
+		if splitFailed {
+			failed, err = loadLane("state='failed'")
+			if err != nil {
+				return err
+			}
+			failedTotal = &failedCount
 		}
 
 		counts, sources, err := ticketSummary(ctx, tx, filter.Repo, filter.Source)
@@ -1529,15 +1538,14 @@ func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneL
 		combined = append(combined, active...)
 		combined = append(combined, done...)
 		combined = append(combined, failed...)
-		finishedTotal := doneTotal + failedTotal // Preserve the board API’s legacy aggregate.
 		page = TicketPage{
 			Tickets:     combined,
-			Total:       len(active) + doneTotal + failedTotal,
+			Total:       len(active) + finishedTotal,
 			Limit:       doneLimit,
 			Offset:      0,
-			HasMore:     doneTotal > len(done) || failedTotal > len(failed),
+			HasMore:     finishedTotal > len(done)+len(failed),
 			DoneTotal:   &finishedTotal,
-			FailedTotal: &failedTotal,
+			FailedTotal: failedTotal,
 			DoneLimit:   &doneLimit,
 			Counts:      counts,
 			Sources:     sources,

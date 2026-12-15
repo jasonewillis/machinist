@@ -44,7 +44,7 @@ export function jobState(ticket, running = false) {
 export function jobNextAction(ticket, state) {
   if (state === "waiting") return { key: "decision", label: "Review gate", reason: "A pipeline step is waiting for a decision." };
   if (!["failed", "needs_you", "waiting_for_ci"].includes(state)) return null;
-  if (ticket.pr_number && prState(ticket) === "Merged") return { key: "resolved", label: "No rerun", reason: "The linked PR was last seen merged." };
+  if (ticket.pr_number && prState(ticket) === "Merged") return { key: "resolved", label: "Check merged PR", reason: "The linked PR was last seen merged; verify before rerunning." };
   if (ticket.pr_number && prState(ticket) === "Closed") return { key: "investigate", label: "Inspect job", reason: "The linked PR was last seen closed." };
   if (state === "waiting_for_ci") return { key: "wait", label: "Check PR status", reason: "Machinist is watching this PR; check its current status." };
   if (ticket.pr_number) return { key: "pr", label: "Open existing PR", reason: "Check the linked PR before starting another run." };
@@ -249,6 +249,7 @@ export function ticketsPath({ view = "board", source = "", quick = "", page = 0,
   if (view === "board") {
     params.set("view", "board");
     params.set("done_limit", String(doneLimit));
+    params.set("split_failed", "1");
   } else {
     params.set("limit", String(pageSize));
     params.set("offset", String(Math.max(0, page) * pageSize));
