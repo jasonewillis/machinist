@@ -39,6 +39,19 @@ export function jobState(ticket, running = false) {
   }
 }
 
+// Navigation guidance from facts already on the job record. This is never
+// merge/retry eligibility: the board lacks current PR checks and saved refs.
+export function jobNextAction(ticket, state) {
+  if (state === "waiting") return { key: "decision", label: "Review gate", reason: "A pipeline step is waiting for a decision." };
+  if (!["failed", "needs_you", "waiting_for_ci"].includes(state)) return null;
+  if (ticket.pr_number && prState(ticket) === "Merged") return { key: "resolved", label: "No rerun", reason: "The linked PR was last seen merged." };
+  if (ticket.pr_number && prState(ticket) === "Closed") return { key: "investigate", label: "Inspect job", reason: "The linked PR was last seen closed." };
+  if (state === "waiting_for_ci") return { key: "wait", label: "Check PR status", reason: "Machinist is watching this PR; check its current status." };
+  if (ticket.pr_number) return { key: "pr", label: "Open existing PR", reason: "Check the linked PR before starting another run." };
+  return { key: "investigate", label: "Inspect job", reason: state === "failed"
+    ? "The board cannot verify that a retry is safe." : "No linked PR is available on this card." };
+}
+
 export function isFinished(state) {
   return ["needs_you", "done", "failed", "cancelled"].includes(state);
 }
@@ -103,6 +116,7 @@ export const boardColumns = [
   { key: "queued", label: "Queued" },
   { key: "running", label: "Running" },
   { key: "needs_you", label: "Review" },
+  { key: "failed", label: "Failed" },
   { key: "done", label: "Done" },
 ];
 
@@ -114,7 +128,7 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
       ? "running"
       : state === "waiting" || state === "needs_you"
         ? "needs_you"
-        : state === "queued" || state === "running"
+        : state === "queued" || state === "running" || state === "failed"
           ? state
           : "done";
     columns[bucket].push({ ticket, state });
@@ -123,12 +137,16 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
   columns.queued.sort((a, b) => at(a, "created_at") - at(b, "created_at"));
   columns.running.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
   columns.needs_you.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
-  columns.done.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
-  const doneTotal = columns.done.length;
-  if (doneLimit > 0 && columns.done.length > doneLimit) {
+  const sortRecent = (a, b) => at(b, "updated_at") - at(a, "updated_at");
+  columns.done.sort(sortRecent);
+  columns.failed.sort(sortRecent);
+  const { length: doneTotal } = columns.done;
+  const { length: failedTotal } = columns.failed;
+  if (doneLimit > 0) {
     columns.done = columns.done.slice(0, doneLimit);
+    columns.failed = columns.failed.slice(0, doneLimit);
   }
-  return { ...columns, doneTotal };
+  return { ...columns, doneTotal, failedTotal };
 }
 
 // failureReason is why a failed job stopped: the last thing Machinist said on it.

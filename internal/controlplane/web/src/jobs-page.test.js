@@ -103,18 +103,20 @@ test("Board caps Done to 20 cards, keeps Queued and Running uncapped, and jumps 
     if (view === "board") {
       const doneLimit = Number(parsed.searchParams.get("done_limit") || 20);
       const active = matching.filter(t => t.state === "working" || t.state === "pr_ready");
-      const done = matching.filter(t => t.state !== "working" && t.state !== "pr_ready");
-      const capped = done.slice(0, doneLimit);
+      const done = matching.filter(t => !["working", "pr_ready", "failed"].includes(t.state));
+      const failed = matching.filter(t => t.state === "failed");
+      const capped = [...done.slice(0, doneLimit), ...failed.slice(0, doneLimit)];
       return {
         ok: true,
         status: 200,
         json: async () => ({
           tickets: [...active, ...capped],
-          total: active.length + done.length,
+          total: active.length + done.length + failed.length,
           limit: doneLimit,
           offset: 0,
-          has_more: done.length > capped.length,
-          done_total: done.length,
+          has_more: done.length + failed.length > capped.length,
+          done_total: done.length + failed.length,
+          failed_total: failed.length,
           done_limit: doneLimit,
           counts,
           sources,
@@ -143,15 +145,26 @@ test("Board caps Done to 20 cards, keeps Queued and Running uncapped, and jumps 
   const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
   await act(async () => root.render(React.createElement(JobsPage, { runners, onSignedOut() {} })));
 
-  // Board shows all 12 Queued, all 11 Running, and caps Done to 20 cards while showing total 215.
+  // Board shows all 12 Queued, all 11 Running, and caps Done to 20 cards with distinct totals.
   await eventually(() => assert.equal(document.querySelectorAll('[aria-labelledby="board-done"] .board-card').length, 20));
   assert.equal(document.querySelectorAll('[aria-labelledby="board-queued"] .board-card').length, 12, "all Queued jobs stay visible");
   assert.equal(document.querySelectorAll('[aria-labelledby="board-running"] .board-card').length, 11, "all Running jobs stay visible");
-  assert.equal(document.querySelector('#board-done .board-count').textContent, "215");
-  assert.match(document.querySelector(".board-column-summary").textContent, /Showing 20 of 215/);
+  assert.equal(document.querySelector('#board-done .board-count').textContent, "172");
+  assert.match(document.querySelector(".board-column-summary").textContent, /Showing 20 of 43|Showing 20 of 172/);
 
   // Footer button switches to List view and fetches page 1 (limit=50&offset=0).
-  const viewAll = document.querySelector(".board-view-all");
+  assert.equal(document.querySelector("#board-failed .board-count").textContent, "43");
+  assert.equal(document.querySelectorAll('[aria-labelledby="board-failed"] [data-action="investigate"]').length, 20);
+  assert.equal(document.querySelectorAll('[aria-labelledby="board-done"] [data-state="failed"]').length, 0);
+  const failedLink = document.querySelector('[aria-labelledby="board-failed"] .board-view-all');
+  await act(async () => failedLink.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+  await eventually(() => assert.equal(document.querySelectorAll("table.jobs tbody tr").length, 43));
+  const boardButton = [...document.querySelectorAll(".range button")].find(btn => btn.textContent === "Board");
+  await act(async () => boardButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+  const clearFilter = document.querySelector(".quick-filters button");
+  await act(async () => clearFilter.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+  await eventually(() => assert.equal(document.querySelector("#board-done .board-count").textContent, "172"));
+  const viewAll = document.querySelector('[aria-labelledby="board-done"] .board-view-all');
   assert.equal(viewAll.textContent, "View all in List");
   await act(async () => viewAll.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
 

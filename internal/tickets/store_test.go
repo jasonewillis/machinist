@@ -905,64 +905,65 @@ func TestListBoardTicketsCapsDoneTo20AndKeepsActiveUncapped(t *testing.T) {
 		reviewIDs[ticket.ID] = true
 	}
 
-	// Create 25 finished tickets afterward.
-	finished := make([]Ticket, 0, 25)
-	for i := range 25 {
+	// Both lanes exceed the cap; neither is allowed to crowd out the other.
+	done, failed := []string{}, []string{}
+	for i := range 50 {
 		ticket := createTicket(t, store, fmt.Sprintf("api:done:%d", i))
 		state := StateDone
-		if i%3 == 1 {
+		if i%2 == 1 {
 			state = StateFailed
-		} else if i%3 == 2 {
-			state = StateCancelled
+			failed = append(failed, ticket.ID)
+		} else {
+			done = append(done, ticket.ID)
 		}
 		if _, _, err := store.Apply(t.Context(), ticket.ID, StateWorking, Transition{State: state}); err != nil {
 			t.Fatal(err)
 		}
-		finished = append(finished, ticket)
 	}
 
 	page, err := store.ListBoardTickets(t.Context(), TicketFilter{}, DefaultBoardDoneLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if page.DoneTotal == nil || *page.DoneTotal != 25 || page.DoneLimit == nil || *page.DoneLimit != 20 || !page.HasMore {
-		t.Fatalf("done metadata = total=%v limit=%v has_more=%v", page.DoneTotal, page.DoneLimit, page.HasMore)
+	if page.DoneTotal == nil || *page.DoneTotal != 50 || page.FailedTotal == nil || *page.FailedTotal != 25 ||
+		page.DoneLimit == nil || *page.DoneLimit != 20 || !page.HasMore {
+		t.Fatalf("unexpected board metadata: %+v", page)
 	}
-	if page.Total != 49 || len(page.Tickets) != 44 {
-		t.Fatalf("total=%d len=%d, want total=49 len=44 (22 active + 2 review + 20 done)", page.Total, len(page.Tickets))
+	if page.Total != 74 || len(page.Tickets) != 64 {
+		t.Fatalf("total=%d len=%d, want total=74 len=64 (22 active + 2 review + 20 done + 20 failed)", page.Total, len(page.Tickets))
 	}
 
-	gotActive := 0
-	gotReview := 0
-	gotDone := make([]string, 0, 20)
+	gotActive, gotReview := 0, 0
+	gotDone, gotFailed := []string{}, []string{}
 	for _, ticket := range page.Tickets {
-		if ticket.State == StateWorking {
+		switch ticket.State {
+		case StateWorking:
 			if !activeIDs[ticket.ID] {
 				t.Fatalf("unexpected active ticket %s", ticket.ID)
 			}
 			gotActive++
-		} else if ticket.State == StatePRReady {
+		case StatePRReady:
 			if !reviewIDs[ticket.ID] {
 				t.Fatalf("unexpected review ticket %s", ticket.ID)
 			}
 			gotReview++
-		} else {
+		case StateFailed:
+			gotFailed = append(gotFailed, ticket.ID)
+		case StateDone:
 			gotDone = append(gotDone, ticket.ID)
+		default:
+			t.Fatalf("unexpected ticket state %q", ticket.State)
 		}
 	}
-	if gotActive != 22 || gotReview != 2 {
-		t.Fatalf("active=%d review=%d, want 22 and 2", gotActive, gotReview)
+	if gotActive != 22 || gotReview != 2 || len(gotDone) != 20 || len(gotFailed) != 20 {
+		t.Fatalf("active=%d review=%d done=%d failed=%d", gotActive, gotReview, len(gotDone), len(gotFailed))
 	}
-	if len(gotDone) != 20 {
-		t.Fatalf("done count = %d, want 20", len(gotDone))
-	}
-	// The 20 done tickets are the most recently updated ones, newest first.
 	for i := range 20 {
-		want := finished[24-i].ID
-		if gotDone[i] != want {
-			t.Fatalf("done[%d] = %s, want %s", i, gotDone[i], want)
+		if gotDone[i] != done[24-i] || gotFailed[i] != failed[24-i] {
+			t.Fatalf("board rows at %d not newest-first", i)
 		}
 	}
+
 }
 
 func TestTokenNamesAreUniqueWhileActive(t *testing.T) {

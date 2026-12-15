@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { boardDoneLimit, boardOf, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
+import { boardDoneLimit, boardOf, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, jobNextAction, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
 
 test("ticket states read as the UI's job states, keeping waiting and pr_ready distinct from done", () => {
   assert.equal(jobState({ state: "working" }), "queued");
@@ -69,7 +69,8 @@ test("the board puts each job in Queued, Running, Review or Done", () => {
   assert.deepEqual(board.queued.map(job => job.ticket.id), ["q_old", "q_new"], "the next to run is on top");
   assert.deepEqual(board.running.map(job => [job.ticket.id, job.state]), [["ci", "waiting_for_ci"], ["r", "running"]]);
   assert.deepEqual(board.needs_you.map(job => [job.ticket.id, job.state]), [["held", "needs_you"], ["gate", "waiting"], ["review", "needs_you"]]);
-  assert.deepEqual(board.done.map(job => [job.ticket.id, job.state]), [["bad", "failed"], ["ok", "done"], ["stop", "cancelled"]]);
+  assert.deepEqual(board.failed.map(job => [job.ticket.id, job.state]), [["bad", "failed"]]);
+  assert.deepEqual(board.done.map(job => [job.ticket.id, job.state]), [["ok", "done"], ["stop", "cancelled"]]);
 });
 
 test("each running job carries the step it is on and its last action", () => {
@@ -198,7 +199,7 @@ test("boardOf caps Done to the 20 most recent finished jobs while keeping Queued
     tickets.push({ id: `r_${i}`, state: "working", created_at: at(i), updated_at: at(i) });
     running.add(`r_${i}`);
   }
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 50; i++) {
     tickets.push({ id: `d_${i}`, state: i % 2 === 0 ? "done" : "failed", created_at: at(i), updated_at: at(i) });
   }
   const board = boardOf(tickets, running);
@@ -206,9 +207,13 @@ test("boardOf caps Done to the 20 most recent finished jobs while keeping Queued
   assert.equal(board.queued.length, 24, "Queued stays uncapped");
   assert.equal(board.running.length, 22, "Running stays uncapped");
   assert.equal(board.done.length, 20, "Done is capped to 20 cards");
-  assert.equal(board.doneTotal, 30, "doneTotal keeps the full finished count");
-  assert.equal(board.done[0].ticket.id, "d_29", "most recently updated finished job is first");
-  assert.equal(board.done[19].ticket.id, "d_10", "20th most recently updated finished job is last");
+  assert.equal(board.doneTotal, 25);
+  assert.equal(board.failedTotal, 25);
+  assert.equal(board.failed.length, 20);
+  assert.equal(board.done[0].ticket.id, "d_48");
+  assert.equal(board.failed[0].ticket.id, "d_49");
+  assert.equal(board.done[19].ticket.id, "d_10");
+  assert.equal(board.failed[19].ticket.id, "d_11");
 });
 
 test("ticketsPath builds board and paginated list queries with filters", () => {
@@ -261,4 +266,15 @@ test("merge gate helpers normalize risk levels, decisions, and absent verdicts",
   });
   assert.equal(mergeGate({}), null);
   assert.equal(mergeGate({ merge_gate_decision: "", merge_gate_risk: "  ", merge_gate_reason: "  " }), null);
+});
+
+
+test("job action guidance uses known facts, never assumes a retry or merge is eligible", () => {
+  assert.equal(jobNextAction({pr_number: 12, pr_state: "open"}, "failed").label, "Open existing PR");
+  assert.equal(jobNextAction({pr_number: 12, pr_state: "merged"}, "failed").key, "resolved");
+  assert.equal(jobNextAction({pr_number: 12, pr_state: "closed"}, "failed").key, "investigate");
+  assert.equal(jobNextAction({}, "failed").key, "investigate");
+  assert.equal(jobNextAction({}, "waiting").key, "decision");
+  assert.equal(jobNextAction({pr_number: 12}, "waiting_for_ci").key, "wait");
+  assert.equal(jobNextAction({}, "running"), null);
 });

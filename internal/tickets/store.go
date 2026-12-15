@@ -1294,15 +1294,16 @@ type TicketCounts struct {
 // TicketPage is one page of tickets, with the total matching count and
 // whether more tickets follow this page.
 type TicketPage struct {
-	Tickets   []Ticket     `json:"tickets"`
-	Total     int          `json:"total"`
-	Limit     int          `json:"limit"`
-	Offset    int          `json:"offset"`
-	HasMore   bool         `json:"has_more"`
-	DoneTotal *int         `json:"done_total,omitempty"`
-	DoneLimit *int         `json:"done_limit,omitempty"`
-	Counts    TicketCounts `json:"counts"`
-	Sources   []string     `json:"sources"`
+	Tickets     []Ticket     `json:"tickets"`
+	Total       int          `json:"total"`
+	Limit       int          `json:"limit"`
+	Offset      int          `json:"offset"`
+	HasMore     bool         `json:"has_more"`
+	DoneTotal   *int         `json:"done_total,omitempty"`
+	FailedTotal *int         `json:"failed_total,omitempty"`
+	DoneLimit   *int         `json:"done_limit,omitempty"`
+	Counts      TicketCounts `json:"counts"`
+	Sources     []string     `json:"sources"`
 }
 
 const runningTicketExpr = `EXISTS(SELECT 1 FROM runs WHERE runs.ticket_id=tickets.id AND runs.status='running')`
@@ -1472,8 +1473,8 @@ func (s *Store) ListTicketsPage(ctx context.Context, filter TicketFilter) (Ticke
 }
 
 // ListBoardTickets returns every matching active (queued, running, waiting, or
-// in-review) ticket uncapped, plus at most doneLimit of the most recently
-// updated finished tickets.
+// in-review) ticket uncapped, plus one bounded page for each of the
+// Done and Failed columns. A busy Done column must not bury failures.
 func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneLimit int) (TicketPage, error) {
 	if doneLimit <= 0 {
 		doneLimit = DefaultBoardDoneLimit
@@ -1495,18 +1496,26 @@ func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneL
 			return err
 		}
 
-		var doneTotal int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tickets WHERE state NOT IN ('working','waiting','pr_ready') AND (`+where+`)`, args...).Scan(&doneTotal); err != nil {
-			return err
+		loadLane := func(predicate string) ([]Ticket, int, error) {
+			laneWhere := predicate + " AND (" + where + ")"
+			var total int
+			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tickets WHERE "+laneWhere, args...).Scan(&total); err != nil {
+				return nil, 0, err
+			}
+			laneArgs := append(append([]any{}, args...), doneLimit)
+			rows, err := tx.QueryContext(ctx, "SELECT "+ticketColumns+" FROM tickets WHERE "+laneWhere+" ORDER BY updated_at DESC, id DESC LIMIT ?", laneArgs...)
+			if err != nil {
+				return nil, 0, err
+			}
+			defer rows.Close()
+			found, err := scanTickets(rows)
+			return found, total, err
 		}
-
-		doneArgs := append(append([]any{}, args...), doneLimit)
-		doneRows, err := tx.QueryContext(ctx, `SELECT `+ticketColumns+` FROM tickets WHERE state NOT IN ('working','waiting','pr_ready') AND (`+where+`) ORDER BY updated_at DESC, id DESC LIMIT ?`, doneArgs...)
+		done, doneTotal, err := loadLane("state NOT IN ('working','waiting','pr_ready','failed')")
 		if err != nil {
 			return err
 		}
-		done, err := scanTickets(doneRows)
-		doneRows.Close()
+		failed, failedTotal, err := loadLane("state='failed'")
 		if err != nil {
 			return err
 		}
@@ -1516,19 +1525,22 @@ func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneL
 			return err
 		}
 
-		combined := make([]Ticket, 0, len(active)+len(done))
+		combined := make([]Ticket, 0, len(active)+len(done)+len(failed))
 		combined = append(combined, active...)
 		combined = append(combined, done...)
+		combined = append(combined, failed...)
+		finishedTotal := doneTotal + failedTotal // Preserve the board API’s legacy aggregate.
 		page = TicketPage{
-			Tickets:   combined,
-			Total:     len(active) + doneTotal,
-			Limit:     doneLimit,
-			Offset:    0,
-			HasMore:   doneTotal > len(done),
-			DoneTotal: &doneTotal,
-			DoneLimit: &doneLimit,
-			Counts:    counts,
-			Sources:   sources,
+			Tickets:     combined,
+			Total:       len(active) + doneTotal + failedTotal,
+			Limit:       doneLimit,
+			Offset:      0,
+			HasMore:     doneTotal > len(done) || failedTotal > len(failed),
+			DoneTotal:   &finishedTotal,
+			FailedTotal: &failedTotal,
+			DoneLimit:   &doneLimit,
+			Counts:      counts,
+			Sources:     sources,
 		}
 		return nil
 	})
