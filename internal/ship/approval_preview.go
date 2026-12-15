@@ -18,8 +18,9 @@ type ApprovalSnapshot struct {
 }
 
 type ApprovalPolicy struct {
-	Version   string   `json:"version"`
-	AutoPaths []string `json:"auto_paths"` // Exact paths or directory prefixes ending in "/".
+	Version    string   `json:"version"`
+	AutoPaths  []string `json:"auto_paths"`  // Exact paths or directory prefixes ending in "/".
+	BatchPaths []string `json:"batch_paths"` // Additional paths explicitly permitted in batch preview.
 }
 
 type ApprovalCandidate struct {
@@ -43,14 +44,16 @@ type ApprovalEvidence struct {
 }
 
 type ApprovalDecision struct {
-	Number int    `json:"number"`
-	Head   string `json:"head"`
-	Base   string `json:"base"`
-	Bucket string `json:"bucket"`
-	Reason string `json:"reason"`
+	Number       int    `json:"number"`
+	Head         string `json:"head"`
+	Base         string `json:"base"`
+	Bucket       string `json:"bucket"`
+	Reason       string `json:"reason"`
+	ExplicitHold string `json:"explicit_hold,omitempty"`
 }
 
 type ApprovalPreview struct {
+	Evidence             string             `json:"evidence"`
 	Mode                 string             `json:"mode"`
 	Repository           string             `json:"repository"`
 	PolicyVersion        string             `json:"policy_version"`
@@ -72,16 +75,21 @@ func PreviewApprovals(s ApprovalSnapshot) (ApprovalPreview, error) {
 	if !approvalRepo.MatchString(s.Repository) || !policyVersion.MatchString(s.Policy.Version) {
 		return ApprovalPreview{}, fmt.Errorf("provide an owner/repo and a simple policy version")
 	}
-	for _, rule := range s.Policy.AutoPaths {
-		if !validApprovalPath(strings.TrimSuffix(rule, "/")) {
-			return ApprovalPreview{}, fmt.Errorf("invalid auto path policy; use repository-relative files or directories")
+	for _, rules := range [][]string{s.Policy.AutoPaths, s.Policy.BatchPaths} {
+		for _, rule := range rules {
+			if !validApprovalPath(strings.TrimSuffix(rule, "/")) || strings.ContainsAny(rule, "*?") {
+				return ApprovalPreview{}, fmt.Errorf("invalid approval path policy; use literal repository-relative files or directories")
+			}
 		}
 	}
-	p := ApprovalPreview{Mode: "report_only", Repository: s.Repository, PolicyVersion: s.Policy.Version, Decisions: make([]ApprovalDecision, 0, len(s.PRs))}
+	p := ApprovalPreview{Mode: "report_only", Evidence: "operator_supplied_unverified", Repository: s.Repository, PolicyVersion: s.Policy.Version, Decisions: make([]ApprovalDecision, 0, len(s.PRs))}
 	seen := make(map[int]bool, len(s.PRs))
 	for _, pr := range s.PRs {
-		if pr.Number <= 0 || seen[pr.Number] {
-			return ApprovalPreview{}, fmt.Errorf("snapshot contains an invalid or duplicate PR number")
+		if pr.Number <= 0 {
+			return ApprovalPreview{}, fmt.Errorf("PR number %d is invalid; use positive GitHub PR numbers", pr.Number)
+		}
+		if seen[pr.Number] {
+			return ApprovalPreview{}, fmt.Errorf("PR #%d occurs twice; provide one evidence row per PR", pr.Number)
 		}
 		seen[pr.Number] = true
 		d := classifyApproval(pr, s.Policy)
@@ -111,7 +119,11 @@ func PreviewApprovals(s ApprovalSnapshot) (ApprovalPreview, error) {
 
 func classifyApproval(pr ApprovalCandidate, policy ApprovalPolicy) ApprovalDecision {
 	decision := func(bucket, reason string) ApprovalDecision {
-		return ApprovalDecision{Number: pr.Number, Bucket: bucket, Reason: reason}
+		d := ApprovalDecision{Number: pr.Number, Bucket: bucket, Reason: reason}
+		if pr.Hold == "owner" || pr.Hold == "separate" || pr.Hold == "blocked" {
+			d.ExplicitHold = pr.Hold
+		}
+		return d
 	}
 	switch {
 	case pr.State != "open_ready":
@@ -130,31 +142,39 @@ func classifyApproval(pr ApprovalCandidate, policy ApprovalPolicy) ApprovalDecis
 		return decision("blocked", "incomplete_changed_paths")
 	}
 
-	auto := len(policy.AutoPaths) > 0
+	auto, batch := true, true
 	separate := pr.Hold == "separate"
 	for _, file := range pr.Paths {
 		if !validApprovalPath(file) {
 			return decision("blocked", "invalid_changed_path")
 		}
-		// Workflows and ownership rules never follow an allowlist override.
+		// GitHub configuration can control CI, permissions and ownership.
 		lower := strings.ToLower(file)
-		if lower == ".github/workflows" || strings.HasPrefix(lower, ".github/workflows/") || path.Base(lower) == "codeowners" {
+		if lower == ".github" || strings.HasPrefix(lower, ".github/") || path.Base(lower) == "codeowners" {
 			separate = true
 		}
-		auto = auto && slices.ContainsFunc(policy.AutoPaths, func(rule string) bool {
-			return rule == file || strings.HasSuffix(rule, "/") && strings.HasPrefix(file, rule)
-		})
+		autoPath := matchesApprovalPath(policy.AutoPaths, file)
+		auto = auto && autoPath
+		batch = batch && (autoPath || matchesApprovalPath(policy.BatchPaths, file))
 	}
 	switch {
 	case separate:
 		return decision("separate_approval", "separate_approval_required")
+	case !batch:
+		return decision("separate_approval", "outside_preapproved_batch_paths")
 	case pr.Hold == "owner":
 		return decision("batch_candidate", "owner_signoff_required")
 	case auto:
-		return decision("auto_candidate", "preapproved_paths_and_current_evidence")
+		return decision("auto_candidate", "paths_match_policy_and_snapshot_refs_agree")
 	default:
-		return decision("batch_candidate", "outside_preapproved_paths")
+		return decision("batch_candidate", "paths_match_batch_policy")
 	}
+}
+
+func matchesApprovalPath(rules []string, file string) bool {
+	return slices.ContainsFunc(rules, func(rule string) bool {
+		return rule == file || strings.HasSuffix(rule, "/") && strings.HasPrefix(file, rule)
+	})
 }
 
 func matchesApproval(pr ApprovalCandidate, evidence ApprovalEvidence, result string) bool {
@@ -164,5 +184,5 @@ func matchesApproval(pr ApprovalCandidate, evidence ApprovalEvidence, result str
 func validApprovalPath(file string) bool {
 	return file != "" && file != "." && file != ".." && !strings.HasPrefix(file, "../") &&
 		!strings.HasPrefix(file, "/") && path.Clean(file) == file &&
-		!strings.ContainsAny(file, "\\*?[]\x00\r\n\t")
+		!strings.ContainsAny(file, "\\\x00\r\n\t")
 }

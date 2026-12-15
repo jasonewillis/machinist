@@ -41,6 +41,9 @@ the job, the job keeps its ID and gets a new run.
   decision answer different questions.
 - **Merge gate** assesses the pull request against the team's merge policy. A low-risk
   verdict alone does not authorize a merge. See [Merge policies](docs/merge-policies.md).
+- **Approval preview** is a report-only classification of merge candidates. A
+  **batch candidate** is eligible for grouped signoff under the snapshot policy;
+  a **separate approval** cannot join that batch. See [Approval preview](docs/approval-preview.md).
 - **PR Steward** can requeue work to address failed checks or merge conflicts within
   the configured retry limit.
 

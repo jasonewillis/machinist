@@ -27,6 +27,9 @@ authorization.
 - Use a versioned per-repository policy. `auto_paths` is an explicit
   allowlist of exact paths and directory prefixes ending in `/`. No
   wildcard matching. An empty list produces no auto candidates.
+  `batch_paths` is an explicit second allowlist for additional batchable
+  paths. Anything outside both lists needs individual handling. An owner
+  hold does not override these path boundaries.
 - Set `state` to `open_ready` only for open, non-draft PRs. Report
   `mergeability: clean` only after resolving it; unknown stays blocked.
 - Supply full lowercase Git head/base SHAs. Review result `ready`
@@ -38,25 +41,18 @@ authorization.
   `separate` (e.g. spend/operations or sensitive policy decisions),
   or `blocked` (ineligible irrespective of click). Unknown blocks.
 - Mark `paths_complete` only with the entire diff inventory, including
-  both names of renames. Workflow and CODEOWNERS changes are never
-  eligible for batch signoff, even if the allowlist covers their path.
+  both names of renames. Truncated provider listings are not complete.
+  All `.github/` and CODEOWNERS changes are excluded from auto and
+  batch eligibility, even if the allowlist covers their path.
   Other project-specific sensitive changes must be indicated as a
   separate or blocked hold by the operator. This preview does not
   inspect the contents of files or independently establish policy.
 
+The report marks its evidence operator-supplied and unverified. It
+checks internal consistency, not current GitHub state. It shows the first
+technical blocker and preserves any separate operator hold alongside it.
 Output gives stable reason codes, refs, and counts without reproducing
 changed paths, raw logs, reviewer text, or job prompts. A PR receiving a
 new commit, changing base, losing a check, or acquiring a hold has to be
 classified again. The command has no write or merge path and does not
 change the existing PR Steward or auto-merge settings.
-
-## Possible next step after a measured pilot
-
-Only if a preview confirms the distinction is reliable, add a UI that
-shows batchable PRs and allows unchecking any row. Persist an authorized
-operator's selection as separate, repository/head/base/policy-bound
-decisions. Recheck one PR at a time with fresh evidence and use only
-GitHub's protected merge path. A stale row should be skipped with a
-reason without holding back the rest. Leave separate approvals and
-default behavior alone. That executor and UI are deliberately outside
-the preview.

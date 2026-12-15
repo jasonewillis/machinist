@@ -13,8 +13,12 @@ func TestPreviewApprovals(t *testing.T) {
 		change         func(*ApprovalCandidate)
 		bucket, reason string
 	}{
-		{"low risk", func(*ApprovalCandidate) {}, "auto_candidate", "preapproved_paths_and_current_evidence"},
-		{"outside scope", func(p *ApprovalCandidate) { p.Paths = []string{"docs-note.md"} }, "batch_candidate", "outside_preapproved_paths"},
+		{"low risk", func(*ApprovalCandidate) {}, "auto_candidate", "paths_match_policy_and_snapshot_refs_agree"},
+		{"outside scope", func(p *ApprovalCandidate) { p.Paths = []string{"docs-note.md"} }, "separate_approval", "outside_preapproved_batch_paths"},
+		{"explicit batch scope", func(p *ApprovalCandidate) { p.Paths = []string{"website/layout.html"} }, "batch_candidate", "paths_match_batch_policy"},
+		{"composite action", func(p *ApprovalCandidate) { p.Paths = []string{".GitHub/Actions/example/action.yml"} }, "separate_approval", "separate_approval_required"},
+		{"blocked hold", func(p *ApprovalCandidate) { p.Hold = "blocked" }, "blocked", "unresolved_or_unknown_hold"},
+
 		{"owner hold", func(p *ApprovalCandidate) { p.Hold = "owner" }, "batch_candidate", "owner_signoff_required"},
 		{"separate hold", func(p *ApprovalCandidate) { p.Hold = "separate" }, "separate_approval", "separate_approval_required"},
 		{"workflow not overridden", func(p *ApprovalCandidate) { p.Paths = []string{"docs/old.md", ".github/workflows/build.yml"} }, "separate_approval", "separate_approval_required"},
@@ -38,8 +42,8 @@ func TestPreviewApprovals(t *testing.T) {
 				Review: ApprovalEvidence{Head: head, Base: base, Result: "ready"}, Checks: ApprovalEvidence{Head: head, Base: base, Result: "passed"},
 				Hold: "none", PathsComplete: true, Paths: []string{"docs/readme.md"}}
 			tc.change(&pr)
-			out, err := PreviewApprovals(ApprovalSnapshot{Repository: "team/repo", Policy: ApprovalPolicy{Version: "v1", AutoPaths: []string{"docs/", ".github/"}}, PRs: []ApprovalCandidate{pr}})
-			if err != nil || out.Mode != "report_only" || len(out.Decisions) != 1 || out.Decisions[0].Bucket != tc.bucket || out.Decisions[0].Reason != tc.reason {
+			out, err := PreviewApprovals(ApprovalSnapshot{Repository: "team/repo", Policy: ApprovalPolicy{Version: "v1", AutoPaths: []string{"docs/", ".GitHub/"}, BatchPaths: []string{"website/layout.html", ".GitHub/"}}, PRs: []ApprovalCandidate{pr}})
+			if err != nil || out.Mode != "report_only" || out.Evidence != "operator_supplied_unverified" || len(out.Decisions) != 1 || out.Decisions[0].Bucket != tc.bucket || out.Decisions[0].Reason != tc.reason {
 				t.Fatalf("got %+v, %v; want %s/%s", out, err, tc.bucket, tc.reason)
 			}
 		})

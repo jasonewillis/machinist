@@ -4,6 +4,9 @@
     "version": "pilot-v1",
     "auto_paths": [
       "docs/"
+    ],
+    "batch_paths": [
+      "website/layout.html"
     ]
   },
   "prs": [
@@ -73,7 +76,7 @@
       "hold": "none",
       "paths_complete": true,
       "paths": [
-        "internal/engine/engine.go"
+        "website/layout.html"
       ]
     },
     {
