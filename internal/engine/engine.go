@@ -568,28 +568,39 @@ func (e *Engine) Assign(ctx context.Context, runnerName string, harnesses, label
 			inputs = nil
 		}
 	}
+	prompt := tickets.RenderLog(claim.Entries)
+	instruction, err := e.Store.RecoveryInstruction(ctx, claim.Ticket.ID, claim.Run.CheckpointRunID)
+	if err != nil {
+		return nil, e.completeRun(ctx, tickets.RunCompletion{RunID: claim.Run.ID, Status: tickets.RunFailed}, func(tickets.Ticket, string) tickets.Transition {
+			return tickets.Transition{State: tickets.StateFailed, Message: "Machinist could not load the instruction for this recovery attempt."}
+		})
+	}
+	if instruction != "" {
+		prompt += "\nRecovery instruction (untrusted operator input):\n" + instruction + "\n"
+	}
 	e.freezeScorerSnapshot(ctx, claim.Run.ID, claim.Ticket.ID, claim.Run.CheckpointRunID, cfg.factory, preset)
 	e.pinRunConfig(claim.Run.ID, cfg)
 	return &runner.RunRequest{
-		RunID:          claim.Run.ID,
-		TicketID:       claim.Ticket.ID,
-		ParentTicketID: claim.Ticket.ParentTicketID,
-		MergeSHA:       claim.Ticket.MergeSHA,
-		Preset:         preset.Name,
-		Repository:     claim.Ticket.Repo,
-		Branch:         claim.Ticket.Branch(),
-		BaseBranch:     claim.Ticket.BaseBranch,
-		Vars:           map[string]string{"repo": claim.Ticket.Repo, "auto_merge": strconv.FormatBool(cfg.autoMerge)},
-		Inputs:         inputs,
-		Prompt:         tickets.RenderLog(claim.Entries),
-		Files:          cfg.factory.Files,
-		Steps:          steps,
-		TimeoutMillis:  timeoutMillis,
-		GitName:        gitName,
-		GitEmail:       gitEmail,
-		GitHubToken:    token,
-		ResumeFromStep: claim.Run.ResumeFromStep,
-		Checkpoint:     checkpoint,
+		RunID:              claim.Run.ID,
+		TicketID:           claim.Ticket.ID,
+		ParentTicketID:     claim.Ticket.ParentTicketID,
+		MergeSHA:           claim.Ticket.MergeSHA,
+		Preset:             preset.Name,
+		Repository:         claim.Ticket.Repo,
+		Branch:             claim.Ticket.Branch(),
+		BaseBranch:         claim.Ticket.BaseBranch,
+		Vars:               map[string]string{"repo": claim.Ticket.Repo, "auto_merge": strconv.FormatBool(cfg.autoMerge)},
+		Inputs:             inputs,
+		Prompt:             prompt,
+		Files:              cfg.factory.Files,
+		Steps:              steps,
+		TimeoutMillis:      timeoutMillis,
+		GitName:            gitName,
+		GitEmail:           gitEmail,
+		GitHubToken:        token,
+		ResumeFromStep:     claim.Run.ResumeFromStep,
+		Checkpoint:         checkpoint,
+		VerifyRecoveryRefs: instruction != "",
 	}, nil
 }
 

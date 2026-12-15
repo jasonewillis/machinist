@@ -75,6 +75,8 @@ type RunRequest struct {
 	// Checkpoint, skips earlier steps, and executes from this step onward.
 	ResumeFromStep string               `json:"resume_from_step,omitempty"`
 	Checkpoint     *protocol.Checkpoint `json:"checkpoint,omitempty"`
+	// VerifyRecoveryRefs makes an assisted retry stop on changed checkout refs.
+	VerifyRecoveryRefs bool `json:"verify_recovery_refs,omitempty"`
 }
 
 // RunResult is what one run produced, on either runner type.

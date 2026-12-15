@@ -2,6 +2,7 @@ package tickets
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -297,4 +298,178 @@ func TestResumedRunCheckpointRetentionByCompletionStatus(t *testing.T) {
 			t.Fatalf("run3 = %+v, want retained resume from review/%s", run3, run1.ID)
 		}
 	})
+}
+
+func TestStalePublishCheckpointIsNotReplayed(t *testing.T) {
+	for _, tt := range []struct {
+		name, failure string
+		wantBlocked   bool
+	}{
+		{"branch moved", "step release: machinist: GitHub rejected the push: ! [rejected] HEAD -> job/branch (fetch first)", true},
+		{"non fast forward", "GitHub rejected the push: ! [rejected] HEAD -> job/branch (non-fast-forward); remote: warning", true},
+		{"transient", "GitHub rejected the push: fatal: remote temporarily unavailable", false},
+		{"not a push", "test fixture says fetch first", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			store := openStore(t)
+			ticket, _, err := store.CreateTicket(ctx, NewTicket{
+				Source: "api", Repo: "another-owner/another-repo", Title: "Work", Body: "Work",
+				Agent: "default", CreatedBy: "alice", SourceKey: "api:checkpoint-replay",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := store.QueueRun(ctx, ticket.ID, protocol.StepsHarness)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if claim, err := store.ClaimRun(ctx, "runner", []string{protocol.StepsHarness}, store.now().Add(time.Minute), nil); err != nil || claim == nil {
+				t.Fatalf("claim = %+v, err = %v", claim, err)
+			}
+			cp := &protocol.Checkpoint{FailedStep: "release", HeadSHA: "abc", BaseRef: "origin/HEAD", BaseSHA: "def", Patch: []byte("saved work")}
+			if _, _, err := store.CompleteRun(ctx, RunCompletion{
+				RunID: run.ID, Status: RunFailed, FailedStep: "release", Checkpoint: cp,
+				Stages: []protocol.StageResult{{Name: "release", Kind: "step", State: "failed", Error: tt.failure}},
+			}, func(Ticket, string) Transition {
+				return Transition{State: StateFailed, Message: tt.failure}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			_, err = store.RerunFromStep(ctx, ticket.ID, "alice", "release")
+			if !tt.wantBlocked {
+				if err != nil {
+					t.Fatalf("unrelated checkpoint retry failed: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrStalePublishCheckpoint) {
+				t.Fatalf("error = %v, want stale checkpoint", err)
+			}
+			got, err := store.Ticket(ctx, ticket.ID)
+			if err != nil || got.State != StateFailed {
+				t.Fatalf("ticket mutated: %+v, err = %v", got, err)
+			}
+			_, saved, err := store.LatestCheckpoint(ctx, ticket.ID)
+			if err != nil || string(saved.Patch) != "saved work" {
+				t.Fatalf("checkpoint not preserved: %+v, err = %v", saved, err)
+			}
+			if _, err = store.Rerun(ctx, ticket.ID, "alice"); err != nil {
+				t.Fatalf("explicit fresh run was blocked: %v", err)
+			}
+		})
+	}
+}
+
+func TestWorkflowRejectionPreservesCheckpointAndRefusesBlindReruns(t *testing.T) {
+	ctx := t.Context()
+	store := openStore(t)
+	ticket, _, err := store.CreateTicket(ctx, NewTicket{
+		Source: "api", Repo: "independent-owner/another-repo", Title: "Change CI", Body: "Change CI",
+		Agent: "default", CreatedBy: "alice", SourceKey: "api:workflow-denial",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := store.QueueRun(ctx, ticket.ID, protocol.StepsHarness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claim, err := store.ClaimRun(ctx, "runner", []string{protocol.StepsHarness}, store.now().Add(time.Minute), nil); err != nil || claim == nil {
+		t.Fatalf("claim = %+v, err = %v", claim, err)
+	}
+	cp := &protocol.Checkpoint{FailedStep: "release", HeadSHA: "abc", BaseRef: "origin/HEAD", BaseSHA: "def", Patch: []byte("saved work")}
+	if _, _, err := store.CompleteRun(ctx, RunCompletion{
+		RunID: run.ID, Status: RunFailed, FailedStep: "release", Checkpoint: cp,
+		Stages: []protocol.StageResult{{Name: "release", Kind: "step", State: RunFailed, Error: "command exited with status 2: machinist: GitHub rejected the push: ! [remote rejected] HEAD -> job/branch (refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission)"}},
+	}, func(Ticket, string) Transition {
+		return Transition{State: StateFailed}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Rerun(ctx, ticket.ID, "alice"); !errors.Is(err, ErrWorkflowPublishDenied) {
+		t.Fatalf("full rerun error = %v", err)
+	}
+	if _, err := store.RerunFromStep(ctx, ticket.ID, "alice", "release"); !errors.Is(err, ErrWorkflowPublishDenied) {
+		t.Fatalf("checkpoint rerun error = %v", err)
+	}
+	if got, err := store.Ticket(ctx, ticket.ID); err != nil || got.State != StateFailed {
+		t.Fatalf("ticket mutated: %+v, err = %v", got, err)
+	}
+	if _, saved, err := store.LatestCheckpoint(ctx, ticket.ID); err != nil || string(saved.Patch) != "saved work" {
+		t.Fatalf("checkpoint not preserved: %+v, err = %v", saved, err)
+	}
+	if _, err := store.Reply(ctx, ticket.ID, "alice", []Comment{{Body: "Revised scope: only change the documentation."}}); err != nil {
+		t.Fatalf("an explicit revised request was blocked: %v", err)
+	}
+}
+
+func TestAssistedRecoveryBoundaries(t *testing.T) {
+	store := openStore(t)
+	ticket := createTicket(t, store, "api:recovery")
+	run, err := store.QueueRun(t.Context(), ticket.ID, protocol.StepsHarness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.ClaimRun(t.Context(), "runner", []string{protocol.StepsHarness}, store.now().Add(time.Minute), nil); err != nil {
+		t.Fatal(err)
+	}
+	cp := &protocol.Checkpoint{FailedStep: "review", HeadSHA: "head", BaseSHA: "base", BaseRef: "origin/main", Patch: []byte("patch")}
+	_, _, err = store.CompleteRun(t.Context(), RunCompletion{RunID: run.ID, Status: RunTimedOut, FailedStep: "review", Checkpoint: cp}, func(Ticket, string) Transition { return Transition{State: StateFailed} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision, err := store.Recovery(t.Context(), ticket.ID)
+	if err != nil || !decision.Eligible || decision.RunID != run.ID {
+		t.Fatalf("decision=%+v err=%v", decision, err)
+	}
+
+	for _, tc := range []struct {
+		change, undo, reason string
+		undoArgs             []any
+	}{
+		{`UPDATE tickets SET pr_number=42 WHERE id=?`, `UPDATE tickets SET pr_number=NULL WHERE id=?`, "pull request", nil},
+		{`UPDATE run_checkpoints SET head_sha=base_sha,patch=NULL WHERE run=?`, `UPDATE run_checkpoints SET head_sha='head',patch=? WHERE run=?`, "no recoverable changes", []any{[]byte("patch")}},
+		{`UPDATE runs SET status='failed' WHERE id=?`, `UPDATE runs SET status='timed_out' WHERE id=?`, "not a trusted timeout", nil},
+		{`UPDATE runs SET resume_from_step='review' WHERE id=?`, `UPDATE runs SET resume_from_step='' WHERE id=?`, "already been resumed", nil},
+	} {
+		id := run.ID
+		if strings.Contains(tc.change, "tickets SET") {
+			id = ticket.ID
+		}
+		if _, err := store.q().ExecContext(t.Context(), tc.change, id); err != nil {
+			t.Fatal(err)
+		}
+		held, err := store.Recovery(t.Context(), ticket.ID)
+		if err != nil || held.Eligible || !strings.Contains(held.Reason, tc.reason) {
+			t.Fatalf("held=%+v err=%v", held, err)
+		}
+		if _, err := store.q().ExecContext(t.Context(), tc.undo, append(tc.undoArgs, id)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = store.Recover(t.Context(), ticket.ID, "alice", "stale", "review", "Increased timeout", "Continue review"); err == nil {
+		t.Fatal("accepted stale run")
+	}
+	if _, err = store.Recover(t.Context(), ticket.ID, "alice", run.ID, "review", "", "Continue review"); err == nil {
+		t.Fatal("accepted empty attestation")
+	}
+	if _, err = store.Recover(t.Context(), ticket.ID, "alice", run.ID, "review", "Increased timeout", "Continue review"); err != nil {
+		t.Fatal(err)
+	}
+	instruction, err := store.RecoveryInstruction(t.Context(), ticket.ID, run.ID)
+	if err != nil || !strings.Contains(instruction, "Increased timeout") {
+		t.Fatalf("instruction=%q err=%v", instruction, err)
+	}
+	entries, err := store.Entries(t.Context(), ticket.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(RenderLog(entries), "Increased timeout") {
+		t.Fatal("instruction leaked into normal log")
+	}
+	other, err := store.RecoveryInstruction(t.Context(), ticket.ID, "other")
+	if err != nil || other != "" {
+		t.Fatalf("unrelated instruction=%q err=%v", other, err)
+	}
 }

@@ -3,7 +3,6 @@ import { ArrowLeft, ArrowUpRight, Ban, Check, ChevronRight, CircleAlert, CircleD
 import { copyText } from "@/lib/clipboard";
 import { api, SignedOutError } from "./api.js";
 import { AgentBadges } from "./agent-badge.jsx";
-import { RetryAsNewJob } from "./retry-job.jsx";
 import { harnessList, labelList, waitingForRunner } from "./agents.js";
 import { State, relativeTime, useNow } from "./display.jsx";
 import { failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, stateLabels, resumableStep } from "./jobs.js";
@@ -445,6 +444,34 @@ function RunAgain({ ticketID, fromStep = "", onDone, onSignedOut }) {
   </div>;
 }
 
+// AssistedRecovery presents the server's decision before any retry.
+function AssistedRecovery({ ticketID, recovery, onDone, onSignedOut }) {
+  const [note, setNote] = useState("");
+  const [instruction, setInstruction] = useState("Continue from the saved checkpoint. Reassess the failed step using the change described above.");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit() {
+    setBusy(true); setError("");
+    try {
+      await api(`/api/v1/tickets/${encodeURIComponent(ticketID)}/rerun`, { method: "POST", body: { from_step: recovery.step, recovery_run_id: recovery.run_id, recovery_note: note.trim(), recovery_instruction: instruction.trim() } });
+      await onDone?.();
+    } catch (failure) {
+      if (failure instanceof SignedOutError) onSignedOut?.(); else setError(failure.message);
+    } finally { setBusy(false); }
+  }
+  return <section className="panel" aria-label="Recovery plan">
+    <h2>Recovery plan</h2><p>{recovery?.reason || "Recovery status is unavailable. Review the job before taking action."}</p>
+    {recovery?.eligible && <>
+      <p>Resume from {recovery.step}. Explain the concrete change that makes another attempt worthwhile. The runner verifies the saved checkout before continuing.</p>
+      <label>What changed? <textarea value={note} maxLength={800} onChange={e => setNote(e.target.value)} /></label>
+      <label>Retry instruction <textarea value={instruction} maxLength={1000} onChange={e => setInstruction(e.target.value)} /></label>
+      <p>Edit this template or paste a draft from an external AI tool. Machinist does not generate a draft here. Do not include logs or credentials.</p>
+      <Button size="sm" disabled={busy || note.trim().length < 10 || !instruction.trim()} onClick={submit}>{busy ? "Starting" : `Retry from ${recovery.step}`}</Button>
+    </>}
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}
+
 // CancelJob stops an active or needs_you job.
 function CancelJob({ ticketID, onDone, onSignedOut }) {
   const [busy, setBusy] = useState(false);
@@ -736,7 +763,6 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
       nextExecutionStartedAt: grouped[idx + 1]?.runs[0]?.started_at || "",
     }))
     .reverse();
-  const retryStep = resumableStep(state, runs[runs.length - 1], presetSteps);
   const elapsedMillis = typeof figures?.elapsed === "number" && figures.elapsed > 0 ? figures.elapsed / 1e6 : 0;
   const totalElapsed = elapsedMillis > 0 ? formatDuration(elapsedMillis) : "";
   const totalCostUnknown = runs.some(run => (run.stages || []).some(stage => stage.cost_unknown));
@@ -758,12 +784,13 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
       </div>
       <div className="job-actions">
         <State value={state} />
-        {canRun && finished && <RunAgain ticketID={ticket.id} fromStep={retryStep} onDone={onChange} onSignedOut={onSignedOut} />}
-        {canRun && state === "failed" && <RetryAsNewJob ticketID={ticket.id} reason={failure} />}
+        {canRun && finished && state !== "failed" && <RunAgain ticketID={ticket.id} onDone={onChange} onSignedOut={onSignedOut} />}
+
         {canRun && canCancel && <CancelJob ticketID={ticket.id} onDone={onChange} onSignedOut={onSignedOut} />}
         {isAdmin && finished && <DeleteJob ticketID={ticket.id} onSignedOut={onSignedOut} />}
       </div>
     </header>
+    {canRun && state === "failed" && <AssistedRecovery ticketID={ticket.id} recovery={detail.recovery} onDone={onChange} onSignedOut={onSignedOut} />}
     <dl className="job-facts">
       <div><dt>Source</dt><dd className="job-source"><Source source={ticket.source} />{original && <a href={original} target="_blank" rel="noreferrer">{sourceLinkText(original)}<ArrowUpRight className="size-3.5" aria-hidden="true" /></a>}</dd></div>
       {parentID && <div><dt>Parent job</dt><dd><a className="job-parent-link" href={jobHref(parentID)}>{parentID}</a></dd></div>}

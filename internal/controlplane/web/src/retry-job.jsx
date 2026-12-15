@@ -63,6 +63,5 @@ export function RetryAsNewJob({ ticketID, reason = "", size = "sm", variant = "o
 
 // RetryAction is the card's button: it learns the failure reason itself.
 export function RetryAction({ ticket }) {
-  const reason = useFailureReason(ticket, true);
-  return <RetryAsNewJob ticketID={ticket.id} reason={reason} />;
+  return <Button asChild variant="outline" size="sm"><a href={`#/jobs/${encodeURIComponent(ticket.id)}`}>Review recovery</a></Button>;
 }

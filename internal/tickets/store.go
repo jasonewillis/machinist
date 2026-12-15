@@ -1985,7 +1985,7 @@ func (s *Store) Reply(ctx context.Context, ticketID, by string, comments []Comme
 // reply runs a ticket again and records it as one human touch of kind. When
 // fromStep is non-empty, the next run resumes from the latest failed run's
 // saved checkpoint starting at fromStep.
-func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments []Comment, fromStep string) (Ticket, error) {
+func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments []Comment, fromStep string, recovery ...string) (Ticket, error) {
 	var ticket Ticket
 	err := s.inTx(ctx, func(tx querier) error {
 		var err error
@@ -2017,9 +2017,29 @@ func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments [
 			return ErrStillWorking
 		}
 		checkpointRunID := ""
-		if fromStep != "" {
-			checkpointRunID, _, err = latestCheckpoint(ctx, tx, ticketID)
+		if len(recovery) > 0 {
+			decision, err := recoveryDecision(ctx, tx, ticket)
 			if err != nil {
+				return err
+			}
+			if !decision.Eligible || decision.RunID != recovery[0] || decision.Step != fromStep {
+				return fmt.Errorf("recovery is no longer eligible: %s", decision.Reason)
+			}
+			if err = insertEntry(ctx, tx, ticketID, "recovery_instruction", by, recovery[1], "recovery:"+decision.RunID, s.now()); err != nil {
+				return err
+			}
+		}
+		if fromStep != "" {
+			var cp *protocol.Checkpoint
+			checkpointRunID, cp, err = latestCheckpoint(ctx, tx, ticketID)
+			if err != nil {
+				return err
+			}
+			if err = checkPublishRetry(ctx, tx, checkpointRunID, cp.FailedStep, true); err != nil {
+				return err
+			}
+		} else if kind == TouchRerun {
+			if err = checkFullRerun(ctx, tx, ticketID); err != nil {
 				return err
 			}
 		}
