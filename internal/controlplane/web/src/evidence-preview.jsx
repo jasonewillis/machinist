@@ -37,20 +37,26 @@ export function EvidencePreview() {
     </div>
     {error && <p role="alert">{error}</p>}
     {result && <section aria-label="Manual preview results">
-      <h3>Sequence</h3>
-      <p>{result.graph.bySequence.join(" → ") || "No sequence can be determined"}</p>
-      <h3>Impact order</h3>
-      <p>{result.graph.byImpact.join(", ") || "No actionable blockers in this snapshot"}</p>
-      <ul>{result.graph.rows.map(row => <li key={row.id}>
-        <strong>{row.id}</strong> — Blocked by: {row.blockedBy.map(b => `${b.id} (${b.type}, ${b.state})`).join(", ") || "none recorded"}; sequence: {row.sequence ?? "unknown"};
-        unblocks now: {row.unblocksNow.join(", ") || "none"}; helps unblock: {row.helpsUnblock.join(", ") || "none"}.
-      </li>)}</ul>
+      <DependencyResults graph={result.graph} />
       <h3>Needs You routing</h3>
       <ul>{result.reviews.map(row => <li key={row.pr}>PR #{row.pr}: {row.state.replaceAll("_", " ")} — evidence: {row.evidence}</li>)}</ul>
       <p>For the offline batch approval preview, see <code>docs/approval-preview.md</code>; it cannot merge.</p>
     </section>}
   </details>;
 }
+export function DependencyResults({ graph }) {
+  return <>
+      <h3>Sequence</h3>
+      <p>{graph.bySequence.join(" → ") || "No sequence can be determined"}</p>
+      <h3>Impact order</h3>
+      <p>{graph.byImpact.join(", ") || "No actionable blockers in this snapshot"}</p>
+      <ul>{graph.rows.map(row => <li key={row.id}>
+        <strong>{row.id}</strong> — {row.state === "resolved" ? "Resolved" : row.state === "unknown" ? "Evidence unknown" : row.dependencyClear ? "Prerequisites clear" : "Blocked"}; Blocked by: {row.blockedBy.map(b => `${b.id} (${b.type}, ${b.state})`).join(", ") || "none recorded"}; sequence: {row.sequence ?? "unknown"};
+        unblocks now: {row.unblocksNow.join(", ") || "none"}; helps unblock: {row.helpsUnblock.join(", ") || "none"}.
+      </li>)}</ul>
+  </>;
+}
+
 function describeEvidence(row) {
   const head = /^[a-f0-9]{40}$/.test(row.head || "") ? row.head.slice(0, 8) : "unknown head";
   return `${head}; ${row.review?.head === row.head && row.review?.result === "NOT READY" ? "matching not-ready verdict supplied" : "review evidence unverified"}`;

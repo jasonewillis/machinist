@@ -1,3 +1,4 @@
+import { LiveDependencies } from "./live-dependencies.jsx";
 import { JobEvidence } from "./job-evidence.jsx";
 import { EvidencePreview } from "./evidence-preview.jsx";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -694,6 +695,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
         {canRun && <Button asChild><a href="#/new" title="New job (n)"><Plus className="size-4" aria-hidden="true" />New job</a></Button>}
       </div>
     </header>
+    <LiveDependencies repositories={knownRepos} />
     <EvidencePreview />
     {pageError && <ErrorBanner message={pageError} onRetry={controlled ? onRetry : retryFetch} retrying={retrying} />}
     {coldLoading && <JobsSkeleton view={view} />}

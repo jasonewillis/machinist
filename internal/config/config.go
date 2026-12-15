@@ -11,12 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/owainlewis/machinist/internal/jobdependencies"
 	"github.com/owainlewis/machinist/internal/protocol"
 )
 
@@ -173,6 +175,10 @@ func (s Server) CheckpointRetention() time.Duration {
 type GitHub struct {
 	Handle       string   `yaml:"handle"`
 	Repositories []string `yaml:"repositories"`
+	// JobDependencies maps allowed repositories to operator-owned JSON
+	// declarations; it is never loaded from a job checkout or PR.
+	JobDependencies map[string]string `yaml:"job_dependencies,omitempty"`
+
 	// App, when set, gives each run a short-lived token for its repository
 	// alone, in place of a token on the runner.
 	App *GitHubApp `yaml:"app"`
@@ -880,6 +886,24 @@ func applyGitHubDefaults(github GitHub, base string) (GitHub, error) {
 			repos = append(repos, repo)
 		}
 		github.Repositories = repos
+	}
+	if len(github.JobDependencies) > 0 {
+		normalized := make(map[string]string, len(github.JobDependencies))
+		for key, body := range github.JobDependencies {
+			repo := strings.TrimSpace(key)
+			if !slices.ContainsFunc(github.Repositories, func(allowed string) bool { return strings.EqualFold(allowed, repo) }) {
+				return GitHub{}, errors.New("github.job_dependencies must name a configured repository")
+			}
+			canonical := strings.ToLower(repo)
+			if _, duplicate := normalized[canonical]; duplicate {
+				return GitHub{}, errors.New("github.job_dependencies repeats a repository")
+			}
+			if d, err := jobdependencies.Parse(repo, strings.NewReader(body)); err != nil || len(d.PRNumbers()) > jobdependencies.MaxLivePRs {
+				return GitHub{}, fmt.Errorf("github.job_dependencies: use a valid declaration with at most %d PRs", jobdependencies.MaxLivePRs)
+			}
+			normalized[canonical] = body
+		}
+		github.JobDependencies = normalized
 	}
 	if github.StewardRetries != nil {
 		if *github.StewardRetries < 0 || *github.StewardRetries > MaxStewardRetries {

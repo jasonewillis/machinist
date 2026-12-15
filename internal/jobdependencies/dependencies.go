@@ -94,6 +94,24 @@ func Parse(repository string, input io.Reader) (Declaration, error) {
 	return out, nil
 }
 
+// MaxLivePRs caps the upstream reads in one explicit observation request.
+const MaxLivePRs = 12
+
+// PRNumbers is the sorted list of declared pull requests. An observation
+// cannot promote a PR absent from this set.
+func (d Declaration) PRNumbers() []int {
+	var numbers []int
+	for id := range d.nodes {
+		if n, ok := strings.CutPrefix(id, "pr:"); ok {
+			// Parse has already verified the identifier and range.
+			number, _ := strconv.Atoi(n)
+			numbers = append(numbers, number)
+		}
+	}
+	slices.Sort(numbers)
+	return numbers
+}
+
 // VerifiedPR must be constructed by the backend after a successful scoped
 // provider read. ObservedAt is the time of that read, not a PR event time or
 // ticket update timestamp. A UI label or persisted last-seen state is not

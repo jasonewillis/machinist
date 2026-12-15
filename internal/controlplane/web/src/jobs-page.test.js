@@ -896,3 +896,32 @@ test("checking a linked PR is explicit, uses only read evidence, and expires sta
   assert.equal(document.querySelector('[aria-label="Current GitHub observation"]'), null);
   assert.match(document.querySelector(".job-pr-evidence").textContent, /evidence unavailable/);
 });
+
+test("configured dependency preview queries only its selected repo on explicit refresh", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => { await act(async () => root.unmount()); await server.close(); cleanup(); });
+  const { LiveDependencies } = await server.ssrLoadModule("/src/live-dependencies.jsx");
+  const requests = [];
+  globalThis.fetch = async (path, options) => {
+    requests.push([path, options.method]);
+    return { ok: true, status: 200, json: async () => ({ status: "observed", repository: "owner/repo",
+      valid_until: new Date(Date.now() + 20_000), rows: [
+        {id:"decision:spec",type:"owner_decision",state:"unknown",prerequisites:[]},
+        {id:"pr:9",type:"pull_request",state:"open",prerequisites:["decision:spec"]},
+      ] }) };
+  };
+  await act(async () => root.render(React.createElement(LiveDependencies,{repositories:["owner/repo","owner/other"]})));
+  const select = document.querySelector("#dependencies-repo");
+  await act(async () => { select.value = "owner/repo"; select.dispatchEvent(new window.Event("change",{bubbles:true})); });
+  assert.deepEqual(requests, []);
+  const refresh = document.querySelector("button");
+  await act(async () => refresh.click());
+  assert.deepEqual(requests, [["/api/v1/job-dependencies?repo=owner%2Frepo","GET"]]);
+  assert.match(document.querySelector('[aria-label="Configured dependency results"]').textContent,/decision:spec \(owner_decision, unknown\).*sequence: unknown/s);
+  await act(async () => { select.value = "owner/other"; select.dispatchEvent(new window.Event("change",{bubbles:true})); });
+  assert.equal(document.querySelector('[aria-label="Configured dependency results"]'), null);
+  assert.equal(requests.length, 1);
+});

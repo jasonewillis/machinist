@@ -72,3 +72,35 @@ there is a stable, authenticated decision record to bind to.
 
 Nothing here can approve, merge, retry, close or dispatch work. In particular,
 checking all dependencies is not the same as a job being ready to execute.
+
+### Optional Jobs integration
+
+A control-plane operator may opt in by adding a JSON string to their
+operator-owned `config.yaml` under `github.job_dependencies`. The key
+must also appear in `github.repositories`. For example:
+
+```yaml
+github:
+  repositories:
+    - team/repo
+  job_dependencies:
+    team/repo: |
+      {"version":1,"repository":"team/repo","nodes":[
+        {"id":"pr:10","match":"identity","prerequisites":[]},
+        {"id":"pr:11","match":"identity","prerequisites":["pr:10","decision:spec"]},
+        {"id":"decision:spec","prerequisites":[]}
+      ]}
+```
+
+After configuration reload, choose the repository in **Jobs → Check
+configured dependencies** and select **Refresh dependency evidence**.
+Machinist checks up to 12 explicitly declared PRs in that repository with its
+already configured GitHub credential. There is no automatic background poll.
+Results expire within 30 seconds. If an observation is missing, ambiguous, or
+doesn't match a declared revision, it remains unknown. A PR cleared in this
+display is not authority to approve, retry, or merge anything.
+
+No provider can currently map `decision:*` to a stable, authenticated
+operator decision instance, so those nodes stay unknown even if a generic
+workflow gate was approved. Do not omit a real decision merely to make a PR
+look ready; explicitly declare it. No repository is opted in by installation.
