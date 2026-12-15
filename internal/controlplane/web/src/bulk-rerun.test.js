@@ -20,44 +20,36 @@ function fakeApi(details, calls) {
   };
 }
 
-test("full mode starts every selected job without reading it first", async () => {
+const doneDetail = { ticket: { id: "t", state: "done" } };
+test("bulk rerun sends the guarded request for a nonfailed job only", async () => {
   const calls = [];
-  const results = await bulkRerun(["a", "b"], "full", { api: fakeApi({}, calls) });
-  assert.deepEqual(results.map(r => r.status), ["started", "started"]);
-  assert.deepEqual(calls.map(c => c.path), ["/api/v1/tickets/a/rerun", "/api/v1/tickets/b/rerun"]);
-  assert.ok(calls.every(c => c.options.body === undefined));
+  const results = await bulkRerun(["a", "b", "c"], "full", { api: fakeApi({ a: doneDetail, b: failedDetail(true) }, calls) });
+  assert.deepEqual(results.map(r => r.status), ["started", "skipped", "skipped"]);
+  assert.deepEqual(calls.filter(c => c.path.endsWith("/rerun")), [
+    { path: "/api/v1/tickets/a/rerun", options: { method: "POST", body: { bulk: true } } },
+  ]);
 });
-
-test("resume mode retries from the failed step when a workspace was saved", async () => {
+test("there is no bulk resume, with or without a saved checkpoint", async () => {
   const calls = [];
-  const results = await bulkRerun(["a"], "resume", { api: fakeApi({ a: failedDetail(true) }, calls) });
-  assert.deepEqual(results, [{ id: "a", status: "started", step: "implement" }]);
-  assert.deepEqual(calls[1].options.body, { from_step: "implement" });
+  const results = await bulkRerun(["a", "b", "c"], "resume", { api: fakeApi({ a: failedDetail(true), b: failedDetail(false), c: doneDetail }, calls) });
+  assert.deepEqual(results.map(r => r.status), ["skipped", "skipped", "skipped"]);
+  assert.ok(calls.every(c => c.options.method !== "POST"));
 });
-
-test("resume mode skips a job with no saved workspace and never runs it in full", async () => {
-  const calls = [];
-  const results = await bulkRerun(["a"], "resume", { api: fakeApi({ a: failedDetail(false) }, calls) });
-  assert.equal(results[0].status, "skipped");
-  assert.equal(calls.length, 1);
-});
-
 test("one job failing does not stop the others, and each result is reported", async () => {
   const calls = [];
-  const api = fakeApi({ __reject: ["/api/v1/tickets/a/rerun"] }, calls);
+  const api = fakeApi({ a: doneDetail, b: doneDetail, __reject: ["/api/v1/tickets/a/rerun"] }, calls);
   const progress = [];
   const results = await bulkRerun(["a", "b"], "full", { api, onProgress: (n, total) => progress.push([n, total]) });
   assert.deepEqual(results.map(r => r.status), ["error", "started"]);
   assert.deepEqual(progress, [[1, 2], [2, 2]]);
 });
-
 test("being signed out stops the whole batch", async () => {
   const api = async () => { throw new SignedOutError(); };
   await assert.rejects(() => bulkRerun(["a", "b"], "full", { api }), SignedOutError);
 });
 
 test("running, queued and waiting jobs cannot be selected", () => {
-  assert.equal(canSelectJob({ state: "failed" }), true);
+  assert.equal(canSelectJob({ state: "failed" }), false);
   assert.equal(canSelectJob({ state: "done" }), true);
   assert.equal(canSelectJob({ state: "working" }, true), false);
   assert.equal(canSelectJob({ state: "working" }, false), false);

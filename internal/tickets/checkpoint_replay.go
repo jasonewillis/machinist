@@ -127,7 +127,7 @@ func (s *Store) Recover(ctx context.Context, ticketID, by, runID, step, note, in
 	if runID == "" || step == "" || len(note) < 10 || len(note) > 2000 || strings.ContainsAny(note, "\x00\r") || instruction == "" || len(instruction) > 1000 || strings.ContainsAny(instruction, "\x00\r") {
 		return Ticket{}, errors.New("provide a recovery note of 10 to 2000 bytes describing what changed")
 	}
-	return s.reply(ctx, ticketID, by, TouchRerun, nil, step, runID, "What changed: "+note+"\n\nRetry instruction: "+instruction)
+	return s.reply(ctx, ticketID, by, TouchRerun, nil, step, runID, "What changed: "+note+"\n\nRetry instruction: "+instruction, false)
 }
 
 // RecoveryInstruction is only loaded for the specific checkpoint being resumed.

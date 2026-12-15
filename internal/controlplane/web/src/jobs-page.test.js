@@ -502,26 +502,17 @@ test("List view selects ended jobs and starts them again one at a time after a c
   await render("admin");
   const boxes = [...document.querySelectorAll("tbody input[type=checkbox]")];
   assert.equal(boxes.length, 3);
-  assert.equal(boxes.filter(box => box.disabled).length, 1, "the queued job cannot be selected");
-  assert.match(document.querySelector(".bulk-bar").textContent, /2 failed/, "failed jobs are called out even before anything is selected");
-  assert.equal(document.querySelectorAll('tr[data-state="failed"]').length, 2, "failed rows carry the failed marker");
+  assert.equal(boxes.filter(box => box.disabled).length, 3, "failed and queued jobs cannot be bulk selected");
+  assert.match(document.querySelector(".bulk-bar").textContent, /2 failed/);
+  assert.equal(document.querySelectorAll('tr[data-state="failed"]').length, 2);
+  assert.equal(buttonNamed("Select all failed (2)"), undefined);
+  assert.equal(buttonNamed("Retry from failed step"), undefined);
+  assert.equal(buttonNamed("Run again"), undefined);
+  assert.equal(calls.filter(call => call.method === "POST").length, 0);
 
-  await click(buttonNamed("Select all failed (2)"));
-  assert.match(document.querySelector(".bulk-bar").textContent, /2 selected/);
-
-  await click(buttonNamed("Run again"));
-  assert.match(document.querySelector(".bulk-bar").textContent, /Run again 2 jobs, one at a time\?/);
-  assert.equal(calls.length, 0, "nothing starts before the confirm");
-
-  await click(buttonNamed("Confirm"));
-  await eventually(() => assert.equal(calls.filter(call => call.url.endsWith("/rerun")).length, 2));
-  assert.deepEqual(calls.map(call => call.method), ["POST", "POST"]);
-  assert.ok(calls.every(call => !call.url.includes("t_0003")), "the queued job was never started");
-  await eventually(() => assert.equal(refreshed, 1));
-  assert.match(document.querySelector(".bulk-results").textContent, /2 of 2 started/);
 });
 
-test("Board cards get the same checkboxes and failed cue, and Select all failed works without leaving the Board", { timeout: 30000 }, async context => {
+test("Board preserves the failed cue without permitting bulk retries of failed cards", { timeout: 30000 }, async context => {
   const { cleanup } = setupDOM("board");
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
   const { createRoot } = await import("react-dom/client");
@@ -548,12 +539,11 @@ test("Board cards get the same checkboxes and failed cue, and Select all failed 
   assert.equal(document.querySelectorAll(".board-card-select").length, 3);
   assert.match(document.querySelector(".bulk-bar").textContent, /2 failed/);
 
-  await click(buttonNamed("Select all failed (2)"));
-  assert.match(document.querySelector(".bulk-bar").textContent, /2 selected/);
-  assert.equal([...document.querySelectorAll(".board-card-select")].filter(box => box.checked).length, 2);
-  await click(buttonNamed("Run again"));
-  await click(buttonNamed("Confirm"));
-  await eventually(() => assert.equal(calls.filter(call => call.url.endsWith("/rerun")).length, 2));
+  assert.equal(buttonNamed("Select all failed (2)"), undefined);
+  assert.equal(buttonNamed("Retry from failed step"), undefined);
+  assert.equal([...document.querySelectorAll(".board-card-select")].filter(box => box.disabled).length, 2);
+  assert.equal(calls.filter(call => call.method === "POST").length, 0);
+
 });
 
 test("Shift-click ticks a run of jobs and Escape backs out, first of the question and then of the selection", { timeout: 30000 }, async context => {
@@ -568,7 +558,7 @@ test("Shift-click ticks a run of jobs and Escape backs out, first of the questio
   });
 
   const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
-  const tickets = [1, 2, 3, 4, 5].map(index => makeTicket(index, { state: "failed" }));
+  const tickets = [1, 2, 3, 4, 5].map(index => makeTicket(index, { state: "done" }));
   globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({}) });
   await act(async () => root.render(React.createElement(JobsPage, { tickets, runners: [], loaded: true, role: "admin", onRetry() {} })));
   const press = (element, init = {}) => act(async () => { element.dispatchEvent(new window.MouseEvent("click", { bubbles: true, ...init })); });

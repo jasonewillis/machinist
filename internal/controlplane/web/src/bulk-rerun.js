@@ -1,34 +1,28 @@
-import { jobState, resumableStep } from "./jobs.js";
+import { jobState } from "./jobs.js";
 import { SignedOutError } from "./api.js";
 
 // Jobs in these states are still working or waiting on a gate, so they cannot
 // be started again from the list.
 export function canSelectJob(ticket, running = false) {
   const state = jobState(ticket, running);
-  return !["running", "queued", "waiting"].includes(state);
+  return !["running", "queued", "waiting", "failed"].includes(state);
 }
 
-// bulkRerun starts each selected job again, one at a time, and reports what
-// happened to each. mode "full" runs the pipeline from its first step. mode
-// "resume" retries from the failed step and skips any job that has no saved
-// workspace, so a full re-run is never started by accident.
+// Bulk starts nonfailed jobs only, after rechecking current state.
 export async function bulkRerun(ids, mode, { api, onProgress } = {}) {
   const results = [];
   for (const id of ids) {
     const path = `/api/v1/tickets/${encodeURIComponent(id)}`;
     let result;
     try {
-      let step = "";
-      if (mode === "resume") {
-        const detail = await api(path);
-        step = resumableStep(jobState(detail.ticket), (detail.runs || []).at(-1), detail.steps || []);
-        if (!step) {
-          result = { id, status: "skipped", message: "No saved workspace to resume from. Use Run again for this one." };
-        }
-      }
-      if (!result) {
-        await api(`${path}/rerun`, step ? { method: "POST", body: { from_step: step } } : { method: "POST" });
-        result = { id, status: "started", step };
+      const detail = await api(path);
+      if (!detail?.ticket || !canSelectJob(detail.ticket)) {
+        result = { id, status: "skipped", message: "Job is missing, failed, or still working; review it individually." };
+      } else if (mode !== "full") {
+        result = { id, status: "skipped", message: "Bulk resume is unavailable; review recovery individually." };
+      } else {
+        await api(`${path}/rerun`, { method: "POST", body: { bulk: true } });
+        result = { id, status: "started", step: "" };
       }
     } catch (failure) {
       if (failure instanceof SignedOutError) throw failure;

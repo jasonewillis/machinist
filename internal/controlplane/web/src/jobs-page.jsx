@@ -102,10 +102,10 @@ function SortHeader({ column, sort, onSort }) {
   </th>;
 }
 
-// BulkBar starts the selected jobs again. Retry from the failed step reuses the
-// saved workspace and skips jobs that have none; Run again starts from the top.
+// BulkBar explicitly restarts selected nonfailed jobs. Failed jobs must use
+// the individual recovery plan and cannot be started through this control.
 // Starting jobs spends agent time, so each action asks once before it runs.
-function BulkBar({ count, failedIds, allFailedChosen, bulk, onRun, onSelectFailed }) {
+function BulkBar({ count, failedIds, bulk, onRun }) {
   const started = bulk.results.filter(result => result.status === "started").length;
   const idle = count === 0 && !bulk.busy && bulk.results.length === 0;
   return <div className="bulk-bar" role="region" aria-label="Selected jobs">
@@ -114,14 +114,12 @@ function BulkBar({ count, failedIds, allFailedChosen, bulk, onRun, onSelectFaile
       : <span className="bulk-count">{count} selected</span>}
     {bulk.pending
       ? <>
-        <span className="bulk-ask">{bulk.pending === "resume" ? "Retry" : "Run again"} {count} {count === 1 ? "job" : "jobs"}, one at a time?</span>
+        <span className="bulk-ask">Run again {count} {count === 1 ? "job" : "jobs"}, one at a time?</span>
         <Button type="button" size="sm" onClick={onRun} disabled={bulk.busy}>Confirm</Button>
         <Button type="button" variant="outline" size="sm" onClick={bulk.cancelAsk} disabled={bulk.busy}>Cancel</Button>
       </>
       : <>
-        {failedIds.length > 0 && !allFailedChosen && <Button type="button" variant="outline" size="sm" onClick={onSelectFailed} disabled={bulk.busy}>Select all failed ({failedIds.length})</Button>}
         {count > 0 && <>
-          <Button type="button" size="sm" onClick={() => bulk.ask("resume")} disabled={bulk.busy}>Retry from failed step</Button>
           <Button type="button" variant="outline" size="sm" onClick={() => bulk.ask("full")} disabled={bulk.busy}>Run again</Button>
         </>}
         {(count > 0 || bulk.results.length > 0) && <Button type="button" variant="outline" size="sm" onClick={bulk.clear} disabled={bulk.busy}>Clear</Button>}
@@ -622,7 +620,6 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
   const selectableIds = visible.filter(ticket => canSelectJob(ticket, running.has(ticket.id))).map(ticket => ticket.id);
   const failedIds = visible.filter(ticket => jobState(ticket, running.has(ticket.id)) === "failed").map(ticket => ticket.id);
   const chosen = selectableIds.filter(id => bulk.selected.has(id));
-  const allFailedChosen = failedIds.length > 0 && failedIds.every(id => bulk.selected.has(id));
   const keyState = useRef({});
   keyState.current = { pending: bulk.pending, count: bulk.selected.size, busy: bulk.busy, cancelAsk: bulk.cancelAsk, clear: bulk.clear };
   useEffect(() => {
@@ -662,8 +659,8 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     {hasAnyJobs && <JobFilters counts={counts} sources={sources} source={source} repos={knownRepos} selectedRepos={repos} quick={quick} onSource={changeSource} onRepos={changeRepos} onQuick={changeQuick} />}
     {isLoaded && <div className="page-updating" data-refreshing={showRefreshing || undefined}>
       {hasAnyJobs && shownCount === 0 && <p className="empty">No jobs match these filters. <button type="button" className="link-button" onClick={() => { changeSource(""); changeRepos([]); changeQuick(""); }}>Show all jobs</button></p>}
-      {showBulkBar && <BulkBar count={chosen.length} failedIds={failedIds} allFailedChosen={allFailedChosen} bulk={bulk}
-        onRun={() => bulk.run(chosen)} onSelectFailed={() => bulk.setAll(failedIds)} />}
+      {showBulkBar && <BulkBar count={chosen.length} failedIds={failedIds} bulk={bulk}
+        onRun={() => bulk.run(chosen)} />}
       {shownCount > 0 && (view === "board"
         ? <JobBoard tickets={boardTickets} running={running} progress={progress} doneTotal={boardDoneTotal} onViewList={() => choose("list")} bulk={canRun ? bulk : undefined} canRetry={role !== "viewer"} />
         : <JobList jobs={listJobs} running={running} pagination={pagination} onPrev={() => goToPage(page - 1)} onNext={() => goToPage(page + 1)} bulk={canRun ? bulk : undefined} />)}

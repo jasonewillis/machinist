@@ -555,6 +555,7 @@ func presetStepIndex(preset factory.Preset, name string) int {
 
 func (s *Server) rerunTicketWithBody(w http.ResponseWriter, r *http.Request, id, tokenName string) (tickets.Ticket, bool) {
 	var request struct {
+		Bulk                bool   `json:"bulk"`
 		FromStep            string `json:"from_step"`
 		RecoveryRunID       string `json:"recovery_run_id"`
 		RecoveryNote        string `json:"recovery_note"`
@@ -567,6 +568,22 @@ func (s *Server) rerunTicketWithBody(w http.ResponseWriter, r *http.Request, id,
 			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
 			return tickets.Ticket{}, false
 		}
+	}
+	if request.Bulk {
+		if request.FromStep != "" || request.RecoveryRunID != "" || request.RecoveryNote != "" || request.RecoveryInstruction != "" {
+			writeError(w, http.StatusBadRequest, errors.New("bulk rerun cannot resume a checkpoint"))
+			return tickets.Ticket{}, false
+		}
+		ticket, err := s.store.BulkRerun(r.Context(), id, tokenName)
+		if errors.Is(err, tickets.ErrBulkRecoveryRequired) {
+			writeError(w, http.StatusConflict, err)
+			return tickets.Ticket{}, false
+		}
+		if err != nil {
+			writeTicketError(w, err)
+			return tickets.Ticket{}, false
+		}
+		return ticket, true
 	}
 	if request.RecoveryRunID != "" || request.RecoveryNote != "" || request.RecoveryInstruction != "" {
 		existing, err := s.store.Ticket(r.Context(), id)
