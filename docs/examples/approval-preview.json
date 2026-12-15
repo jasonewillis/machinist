@@ -1,0 +1,149 @@
+{
+  "repository": "example/repo",
+  "policy": {
+    "version": "pilot-v1",
+    "auto_paths": [
+      "docs/"
+    ]
+  },
+  "prs": [
+    {
+      "number": 1,
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "state": "open_ready",
+      "mergeability": "clean",
+      "independent": true,
+      "review": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "result": "ready"
+      },
+      "checks": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "result": "passed"
+      },
+      "hold": "none",
+      "paths_complete": true,
+      "paths": [
+        "docs/start.md"
+      ]
+    },
+    {
+      "number": 2,
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "state": "open_ready",
+      "mergeability": "clean",
+      "independent": true,
+      "review": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "result": "ready"
+      },
+      "checks": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "result": "passed"
+      },
+      "hold": "owner",
+      "paths_complete": true,
+      "paths": [
+        "docs/start.md"
+      ]
+    },
+    {
+      "number": 3,
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "state": "open_ready",
+      "mergeability": "clean",
+      "independent": true,
+      "review": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "result": "ready"
+      },
+      "checks": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "result": "passed"
+      },
+      "hold": "none",
+      "paths_complete": true,
+      "paths": [
+        "internal/engine/engine.go"
+      ]
+    },
+    {
+      "number": 4,
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "state": "open_ready",
+      "mergeability": "clean",
+      "independent": true,
+      "review": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "result": "ready"
+      },
+      "checks": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "result": "pending"
+      },
+      "hold": "none",
+      "paths_complete": true,
+      "paths": [
+        "docs/start.md"
+      ]
+    },
+    {
+      "number": 5,
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "state": "open_ready",
+      "mergeability": "clean",
+      "independent": true,
+      "review": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "result": "ready"
+      },
+      "checks": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "result": "passed"
+      },
+      "hold": "none",
+      "paths_complete": true,
+      "paths": [
+        ".github/workflows/check.yml"
+      ]
+    },
+    {
+      "number": 6,
+      "head": "cccccccccccccccccccccccccccccccccccccccc",
+      "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "state": "open_ready",
+      "mergeability": "clean",
+      "independent": true,
+      "review": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "result": "ready"
+      },
+      "checks": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "result": "passed"
+      },
+      "hold": "none",
+      "paths_complete": true,
+      "paths": [
+        "docs/start.md"
+      ]
+    }
+  ]
+}
