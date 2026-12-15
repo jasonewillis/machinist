@@ -399,7 +399,7 @@ func TestLookReportsStewardReasonForFailedCheckAndConflicts(t *testing.T) {
 		}
 	})
 
-	t.Run("DIRTY merge state sets StewardMergeConflict immediately", func(t *testing.T) {
+	t.Run("DIRTY merge state sets StewardMergeConflict after checking for human action", func(t *testing.T) {
 		github := &fakeGitHub{
 			views:  []PullRequest{open("sha1", "DIRTY")},
 			checks: [][]Check{running},
@@ -408,7 +408,7 @@ func TestLookReportsStewardReasonForFailedCheckAndConflicts(t *testing.T) {
 		if got.Outcome != LeftOpen || got.Steward == nil {
 			t.Fatalf("got = %+v", got)
 		}
-		if got.Steward.Reason != StewardMergeConflict || got.Steward.PRURL != "https://github.com/o/r/pull/7" || github.checkCount != 0 {
+		if got.Steward.Reason != StewardMergeConflict || got.Steward.PRURL != "https://github.com/o/r/pull/7" || github.checkCount != 1 {
 			t.Fatalf("steward = %+v, checkCount = %d", got.Steward, github.checkCount)
 		}
 	})

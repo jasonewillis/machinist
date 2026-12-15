@@ -1,41 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { failedStep, retryBlock, retryHref, retryPrefill, retryPrompt, unfixableFailure, unfixableMessage } from "./retry.js";
+import { retryHref, retryPrefill } from "./retry.js";
 import { redirectFor, routeFromHash } from "./routes.js";
-
-const workflowsRefusal = "step publish: GitHub rejected the push: ! [remote rejected] HEAD -> machinist/t_1 (refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission)";
-
-test("a push GitHub refused for App permissions is unfixable by a new job", () => {
-  assert.equal(unfixableFailure(workflowsRefusal), unfixableMessage);
-  assert.equal(unfixableFailure("GitHub rejected the push: remote: Resource not accessible by integration"), unfixableMessage);
-  assert.equal(unfixableFailure("GitHub rejected the push: ! [remote rejected] (without `workflows` permission)"), unfixableMessage);
-});
-
-test("other failures stay retryable", () => {
-  assert.equal(unfixableFailure(""), "");
-  assert.equal(unfixableFailure(undefined), "");
-  assert.equal(unfixableFailure("step test: command exited with status 1"), "");
-  assert.equal(unfixableFailure("GitHub rejected the push: ! [rejected] HEAD -> main (non-fast-forward)"), "");
-  // The refusal text without Machinist's own prefix is not a rejected push.
-  assert.equal(unfixableFailure("refusing to allow a GitHub App to create or update workflow"), "");
-});
-
-test("the retry block names the job, step and reason", () => {
-  assert.equal(
-    retryBlock({ id: "t_1", step: "test", reason: " tests failed " }),
-    "---\nPrevious attempt failed (job t_1)\nFailed step: test\nReason: tests failed\n---",
-  );
-  assert.equal(retryBlock({ id: "t_1" }), "---\nPrevious attempt failed (job t_1)\n---");
-  assert.match(retryBlock({ id: "t_1", reason: "x".repeat(5000) }), /x{2000}…\n---$/);
-  assert.equal(retryPrompt("Fix it\n\n", "---\nB\n---"), "Fix it\n\n---\nB\n---");
-  assert.equal(retryPrompt("", "---\nB\n---"), "---\nB\n---");
-});
-
-test("failedStep reads the latest run", () => {
-  assert.equal(failedStep([]), "");
-  assert.equal(failedStep([{ failed_step: "old" }, { failed_step: "review" }]), "review");
-  assert.equal(failedStep([{ stages: [{ name: "code", state: "done" }, { name: "test", state: "timed_out" }] }]), "test");
-});
 
 const detail = {
   ticket: { id: "t_9", state: "failed", repo: "example/app", base_branch: "develop", pipeline: "ship", harness: "codex", model: "gpt-5", vars: { ticket: "42" } },
@@ -46,40 +12,24 @@ const detail = {
   runs: [{ failed_step: "test" }],
 };
 
-test("retryPrefill maps a failed job onto the form", () => {
-  const filled = retryPrefill(detail, { repositories: ["example/app"], pipelines: [{ name: "ship" }] });
-  assert.deepEqual(filled, {
-    id: "t_9",
-    repo: "example/app",
-    baseBranch: "develop",
-    pipeline: "ship",
-    harness: "codex",
-    model: "gpt-5",
-    vars: { ticket: "42" },
-    prompt: "Add a button\n\n---\nPrevious attempt failed (job t_9)\nFailed step: test\nReason: step test: tests failed\n---",
-    unfixable: "",
-  });
+test("an uncertain failure gets an investigation draft with bounded metadata, not the original request or logs", () => {
+  const filled = retryPrefill({ ...detail, recovery: { action: "investigate", run_id: "run_a", status: "timed_out", step: "review" } }, { repositories: ["example/app"] });
+  assert.equal(filled.repo, "example/app");
+  assert.equal(filled.investigation, true);
+  assert.equal(filled.pipeline, undefined);
+  assert.match(filled.prompt, /run run_a; stopped at review; run status timed_out/);
+  assert.match(filled.prompt, /root cause is not verified/);
+  assert.match(filled.prompt, /do not edit, publish, merge, deploy/);
+  assert.doesNotMatch(filled.prompt, /Add a button|tests failed|gpt-5/);
 });
-
-test("retryPrefill leaves out what the form no longer offers and unset fields", () => {
-  const bare = { ticket: { id: "t_2", state: "failed", repo: "gone/repo", agent: "old" }, entries: [], runs: [] };
-  const filled = retryPrefill(bare, { repositories: ["example/app"], pipelines: [{ name: "ship" }] });
-  assert.equal(filled.repo, "");
-  assert.equal(filled.pipeline, "");
-  assert.equal(filled.harness, "");
-  assert.equal(filled.model, "");
-  assert.equal(filled.prompt, "---\nPrevious attempt failed (job t_2)\n---");
+test("the fresh draft is not a bypass for linked PRs, holds, safe resumes or unknown policy", () => {
+  for (const action of ["open_pr", "hold", "resume", undefined]) {
+    assert.deepEqual(retryPrefill({ ...detail, recovery: { action } }, { repositories: ["example/app"] }), { id: "t_9", blocked: true });
+  }
+  assert.deepEqual(retryPrefill({ ...detail, ticket: { ...detail.ticket, pr_number: 42 }, recovery: { action: "investigate" } }, { repositories: ["example/app"] }), { id: "t_9", blocked: true });
+  assert.deepEqual(retryPrefill({ ...detail, recovery: { action: "investigate" } }, { repositories: [] }), { id: "t_9", blocked: true });
   assert.equal(retryPrefill(null), null);
-  assert.equal(retryPrefill({ ticket: {} }), null);
 });
-
-test("retryPrefill keeps the prompt of a job that did not fail and flags unfixable ones", () => {
-  const done = { ...detail, ticket: { ...detail.ticket, state: "done" } };
-  assert.equal(retryPrefill(done, {}).prompt, "Add a button");
-  const blocked = { ...detail, entries: [{ kind: "request", body: "x" }, { kind: "message", body: workflowsRefusal }] };
-  assert.equal(retryPrefill(blocked, {}).unfixable, unfixableMessage);
-});
-
 test("#/new?retry=<id> is a route and survives encoding", () => {
   assert.equal(retryHref("t_1"), "#/new?retry=t_1");
   assert.deepEqual(routeFromHash(retryHref("t a/b")), { view: "new", jobID: "", retryID: "t a/b" });
