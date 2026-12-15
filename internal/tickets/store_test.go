@@ -1504,7 +1504,7 @@ func TestDeleteTicketRemovesAllRelatedRows(t *testing.T) {
 		}
 		completion := RunCompletion{
 			RunID:      claim.Run.ID,
-			Status:     RunFailed,
+			Status:     RunTimedOut,
 			FailedStep: "work",
 			Stages:     []protocol.StageResult{{Name: "work", Kind: "step", State: RunFailed, DurationMillis: 100}},
 			Patch:      []byte("diff --git a/a b/a\n"),
@@ -1512,6 +1512,7 @@ func TestDeleteTicketRemovesAllRelatedRows(t *testing.T) {
 				FailedStep:   "work",
 				HeadSHA:      "abc123",
 				BaseRef:      "main",
+				BaseSHA:      "base123",
 				Patch:        []byte("patch"),
 				ControlFiles: map[string]string{"note.txt": "hi"},
 			},
@@ -1519,9 +1520,9 @@ func TestDeleteTicketRemovesAllRelatedRows(t *testing.T) {
 		if _, _, err := store.CompleteRun(ctx, completion, completeTo(StateFailed)); err != nil {
 			t.Fatalf("CompleteRun: %v", err)
 		}
-		// Rerun once to record a human touch, then settle into finalState.
-		if _, err := store.Rerun(ctx, ticket.ID, "alice"); err != nil {
-			t.Fatalf("Rerun: %v", err)
+		// Record one reviewed recovery touch, then settle into finalState.
+		if _, err := store.Recover(ctx, ticket.ID, "alice", claim.Run.ID, "work", "Runner capacity restored.", "Finish the saved work."); err != nil {
+			t.Fatalf("Recover: %v", err)
 		}
 		checkpointRunID := claim.Run.ID
 		if finalState == StateCancelled {
@@ -1529,7 +1530,13 @@ func TestDeleteTicketRemovesAllRelatedRows(t *testing.T) {
 				t.Fatalf("Cancel: %v", err)
 			}
 		} else {
-			claim2 := claimRun(t, store, ticket)
+			if _, err := store.QueueRun(ctx, ticket.ID, "claude"); err != nil {
+				t.Fatal(err)
+			}
+			claim2, err := store.ClaimRunWithRecoveryRefs(ctx, "runner-1", []string{"claude"}, time.Now().Add(time.Minute), nil, true)
+			if err != nil || claim2 == nil {
+				t.Fatalf("recovery claim = (%+v, %v)", claim2, err)
+			}
 			if finalState == StateFailed {
 				checkpointRunID = claim2.Run.ID
 				if _, _, err := store.CompleteRun(ctx, RunCompletion{

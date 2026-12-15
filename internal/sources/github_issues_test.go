@@ -591,7 +591,7 @@ func TestGitHubIssuesInProgressLabelAndLifecycle(t *testing.T) {
 	}
 }
 
-func TestGitHubIssuesFailReturnAndFollowUpReplies(t *testing.T) {
+func TestGitHubIssuesFailedJobRequiresRecoveryInsteadOfFollowUpReply(t *testing.T) {
 	p := newGHPolling(t, "owner/repo")
 	p.tracker.InProgressLabel = "in-progress"
 	p.poll(t)
@@ -604,7 +604,7 @@ func TestGitHubIssuesFailReturnAndFollowUpReplies(t *testing.T) {
 	// Pre-job comment must be ignored.
 	p.fake.addComment("owner/repo", 20, "alice", "Old discussion before job", job.CreatedAt.Add(-30*time.Second))
 
-	// Fail the job -> removes only in-progress label (keeping trigger label so replies work), comments reason once.
+	// Fail the job -> removes only in-progress label while keeping the trigger label, and comments the reason once.
 	if _, _, err := p.store.Apply(t.Context(), job.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateFailed, Message: "Tests failed in pkg/foo"}); err != nil {
 		t.Fatal(err)
 	}
@@ -634,9 +634,50 @@ func TestGitHubIssuesFailReturnAndFollowUpReplies(t *testing.T) {
 		t.Fatalf("disallowed user comment started follow-up: state = %q", got)
 	}
 
-	// Allowed user reply triggers a follow-up run and restores labels so States does not cancel it!
+	// An allowed source reply must not restart a failed job without recovery.
 	p.now = p.now.Add(time.Minute)
-	p.fake.addComment("owner/repo", 20, "ALICE", "Use the mock clock in pkg/foo.", p.now)
+	const followUp = "Use the mock clock in pkg/foo."
+	p.fake.addComment("owner/repo", 20, "ALICE", followUp, p.now)
+	p.poll(t)
+	p.poll(t)
+	if got := p.state(t, job.ID); got != tickets.StateFailed {
+		t.Fatalf("allowed reply bypassed recovery: state = %q", got)
+	}
+	if !slices.Contains(iss.labels, "machinist") || slices.Contains(iss.labels, "in-progress") {
+		t.Fatalf("reply should not restore the in-progress label: %v", iss.labels)
+	}
+	entries, err := p.store.Entries(t.Context(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := tickets.RenderLog(entries)
+	if strings.Contains(log, followUp) || strings.Contains(log, "Old discussion") || strings.Contains(log, "rm -rf") {
+		t.Fatalf("unexpected log:\n%s", log)
+	}
+}
+
+func TestGitHubIssuesCompletedJobAcceptsFollowUpReply(t *testing.T) {
+	p := newGHPolling(t, "owner/repo")
+	p.tracker.InProgressLabel = "in-progress"
+	p.poll(t)
+
+	p.now = p.now.Add(time.Minute)
+	p.fake.addIssue("owner/repo", 20, "Trace flaky test", "Details", "machinist", "alice", p.now)
+	p.poll(t)
+	job := p.tickets(t)[0]
+	iss := p.fake.issues["owner/repo#20"]
+	if _, _, err := p.store.Apply(t.Context(), job.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateDone, Message: "No code changes needed."}); err != nil {
+		t.Fatal(err)
+	}
+	p.poll(t)
+	if slices.Contains(iss.labels, "in-progress") || !slices.Contains(iss.labels, "machinist") {
+		t.Fatalf("labels after Return = %v", iss.labels)
+	}
+
+	p.now = p.now.Add(time.Minute)
+	const followUp = "Use the mock clock in pkg/foo."
+	p.fake.addComment("owner/repo", 20, "ALICE", followUp, p.now)
+	p.poll(t)
 	p.poll(t)
 	if got := p.state(t, job.ID); got != tickets.StateWorking {
 		t.Fatalf("allowed reply did not restart job: state = %q", got)
@@ -644,27 +685,9 @@ func TestGitHubIssuesFailReturnAndFollowUpReplies(t *testing.T) {
 	if !slices.Contains(iss.labels, "machinist") || !slices.Contains(iss.labels, "in-progress") {
 		t.Fatalf("follow-up Start did not restore labels: %v", iss.labels)
 	}
-	// Next poll checks States() -> must stay working, not cancel!
-	p.poll(t)
-	if got := p.state(t, job.ID); got != tickets.StateWorking {
-		t.Fatalf("follow-up job was wrongly cancelled: state = %q", got)
-	}
 	entries, err := p.store.Entries(t.Context(), job.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	log := tickets.RenderLog(entries)
-	if !strings.Contains(log, "Use the mock clock in pkg/foo.") || strings.Contains(log, "Old discussion") || strings.Contains(log, "rm -rf") {
-		t.Fatalf("unexpected log:\n%s", log)
-	}
-
-	// Return without PR removes in-progress label but keeps trigger label and posts comment.
-	if _, _, err := p.store.Apply(t.Context(), job.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateDone, Message: "No code changes needed."}); err != nil {
-		t.Fatal(err)
-	}
-	p.poll(t)
-	if slices.Contains(iss.labels, "in-progress") || !slices.Contains(iss.labels, "machinist") {
-		t.Fatalf("labels after Return = %v", iss.labels)
+	if err != nil || !strings.Contains(tickets.RenderLog(entries), followUp) {
+		t.Fatalf("follow-up not passed to the job: %v, %v", entries, err)
 	}
 }
 
