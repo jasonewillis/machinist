@@ -1,0 +1,312 @@
+[
+  {
+    "sample": 1,
+    "job_state": "failed",
+    "pr": null,
+    "manual_review": false,
+    "diagnostic_only": true,
+    "failure_type": null,
+    "checkpoint_bytes": 0,
+    "remaining_issue": null,
+    "check": null,
+    "expected": "investigate_probe"
+  },
+  {
+    "sample": 2,
+    "job_state": "failed",
+    "pr": {
+      "number": 2,
+      "state": "OPEN",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checks": "FAILURE",
+      "url": "https://github.com/example/test/pull/2"
+    },
+    "manual_review": false,
+    "diagnostic_only": false,
+    "failure_type": null,
+    "checkpoint_bytes": 0,
+    "remaining_issue": null,
+    "check": {
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "FAILURE",
+      "reason": "SPEC_PROPOSED",
+      "url": "https://github.com/example/test/actions/runs/2"
+    },
+    "expected": "reconcile_spec"
+  },
+  {
+    "sample": 3,
+    "job_state": "failed",
+    "pr": null,
+    "manual_review": false,
+    "diagnostic_only": false,
+    "failure_type": "TIMEOUT",
+    "checkpoint_bytes": 0,
+    "remaining_issue": null,
+    "check": null,
+    "expected": "diagnose_timeout"
+  },
+  {
+    "sample": 4,
+    "job_state": "failed",
+    "pr": null,
+    "manual_review": false,
+    "diagnostic_only": true,
+    "failure_type": null,
+    "checkpoint_bytes": 0,
+    "remaining_issue": null,
+    "check": null,
+    "expected": "investigate_probe"
+  },
+  {
+    "sample": 5,
+    "job_state": "failed",
+    "pr": {
+      "number": 5,
+      "state": "OPEN",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checks": "FAILURE",
+      "url": "https://github.com/example/test/pull/5"
+    },
+    "manual_review": false,
+    "diagnostic_only": false,
+    "failure_type": null,
+    "checkpoint_bytes": 0,
+    "remaining_issue": null,
+    "check": {
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "FAILURE",
+      "reason": "SPEC_PROPOSED",
+      "url": "https://github.com/example/test/actions/runs/5"
+    },
+    "expected": "reconcile_spec"
+  },
+  {
+    "sample": 6,
+    "job_state": "failed",
+    "pr": null,
+    "manual_review": false,
+    "diagnostic_only": false,
+    "failure_type": "TIMEOUT",
+    "checkpoint_bytes": 4315,
+    "remaining_issue": null,
+    "check": null,
+    "expected": "diagnose_timeout"
+  },
+  {
+    "sample": 7,
+    "job_state": "failed",
+    "pr": {
+      "number": 7,
+      "state": "MERGED",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checks": "SUCCESS",
+      "url": "https://github.com/example/test/pull/7"
+    },
+    "manual_review": false,
+    "diagnostic_only": false,
+    "failure_type": null,
+    "checkpoint_bytes": 1196,
+    "remaining_issue": 99,
+    "check": null,
+    "expected": "verify_merged"
+  },
+  {
+    "sample": 8,
+    "job_state": "failed",
+    "pr": {
+      "number": 8,
+      "state": "OPEN",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checks": "SUCCESS",
+      "url": "https://github.com/example/test/pull/8"
+    },
+    "manual_review": false,
+    "diagnostic_only": false,
+    "failure_type": null,
+    "checkpoint_bytes": 3036,
+    "remaining_issue": null,
+    "check": null,
+    "expected": "open_pr"
+  },
+  {
+    "sample": 9,
+    "job_state": "pr_ready",
+    "pr": {
+      "number": 9,
+      "state": "OPEN",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checks": "SUCCESS",
+      "url": "https://github.com/example/test/pull/9"
+    },
+    "manual_review": false,
+    "diagnostic_only": false,
+    "failure_type": null,
+    "checkpoint_bytes": 0,
+    "remaining_issue": null,
+    "check": null,
+    "expected": "open_pr"
+  },
+  {
+    "sample": 10,
+    "job_state": "pr_ready",
+    "pr": {
+      "number": 10,
+      "state": "OPEN",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checks": "SUCCESS",
+      "url": "https://github.com/example/test/pull/10"
+    },
+    "manual_review": false,
+    "diagnostic_only": false,
+    "failure_type": null,
+    "checkpoint_bytes": 0,
+    "remaining_issue": null,
+    "check": null,
+    "expected": "open_pr"
+  },
+  {
+    "sample": 11,
+    "job_state": "pr_ready",
+    "pr": {
+      "number": 11,
+      "state": "OPEN",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checks": "SUCCESS",
+      "url": "https://github.com/example/test/pull/11"
+    },
+    "manual_review": true,
+    "diagnostic_only": false,
+    "failure_type": null,
+    "checkpoint_bytes": 0,
+    "remaining_issue": null,
+    "check": null,
+    "expected": "human_review"
+  },
+  {
+    "sample": 12,
+    "job_state": "pr_ready",
+    "pr": {
+      "number": 12,
+      "state": "OPEN",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checks": "SUCCESS",
+      "url": "https://github.com/example/test/pull/12"
+    },
+    "manual_review": true,
+    "diagnostic_only": false,
+    "failure_type": null,
+    "checkpoint_bytes": 0,
+    "remaining_issue": null,
+    "check": null,
+    "expected": "human_review"
+  },
+  {
+    "sample": 13,
+    "job_state": "pr_ready",
+    "pr": {
+      "number": 13,
+      "state": "OPEN",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checks": "SUCCESS",
+      "url": "https://github.com/example/test/pull/13"
+    },
+    "manual_review": false,
+    "diagnostic_only": false,
+    "failure_type": null,
+    "checkpoint_bytes": 0,
+    "remaining_issue": null,
+    "check": null,
+    "expected": "open_pr"
+  },
+  {
+    "sample": 14,
+    "job_state": "pr_ready",
+    "pr": {
+      "number": 14,
+      "state": "OPEN",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checks": "SUCCESS",
+      "url": "https://github.com/example/test/pull/14"
+    },
+    "manual_review": false,
+    "diagnostic_only": false,
+    "failure_type": null,
+    "checkpoint_bytes": 0,
+    "remaining_issue": null,
+    "check": null,
+    "expected": "open_pr"
+  },
+  {
+    "sample": 15,
+    "job_state": "pr_ready",
+    "pr": {
+      "number": 15,
+      "state": "OPEN",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checks": "SUCCESS",
+      "url": "https://github.com/example/test/pull/15"
+    },
+    "manual_review": true,
+    "diagnostic_only": false,
+    "failure_type": null,
+    "checkpoint_bytes": 0,
+    "remaining_issue": null,
+    "check": null,
+    "expected": "human_review"
+  },
+  {
+    "sample": 16,
+    "job_state": "pr_ready",
+    "pr": {
+      "number": 16,
+      "state": "OPEN",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checks": "SUCCESS",
+      "url": "https://github.com/example/test/pull/16"
+    },
+    "manual_review": true,
+    "diagnostic_only": false,
+    "failure_type": null,
+    "checkpoint_bytes": 0,
+    "remaining_issue": null,
+    "check": null,
+    "expected": "human_review"
+  },
+  {
+    "sample": 17,
+    "job_state": "pr_ready",
+    "pr": {
+      "number": 17,
+      "state": "OPEN",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checks": "SUCCESS",
+      "url": "https://github.com/example/test/pull/17"
+    },
+    "manual_review": false,
+    "diagnostic_only": false,
+    "failure_type": null,
+    "checkpoint_bytes": 0,
+    "remaining_issue": null,
+    "check": null,
+    "expected": "open_pr"
+  },
+  {
+    "sample": 18,
+    "job_state": "pr_ready",
+    "pr": {
+      "number": 18,
+      "state": "OPEN",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checks": "SUCCESS",
+      "url": "https://github.com/example/test/pull/18"
+    },
+    "manual_review": true,
+    "diagnostic_only": false,
+    "failure_type": null,
+    "checkpoint_bytes": 0,
+    "remaining_issue": null,
+    "check": null,
+    "expected": "human_review"
+  }
+]

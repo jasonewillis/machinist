@@ -179,7 +179,7 @@ test("pr_ready stands out as Needs you, shows Run again and Cancel, and active j
       runs: [{ id: "run_1", status: endedState === "done" ? "succeeded" : endedState, started_at: now, ended_at: now, stages: [{ name: "merge", state: "succeeded", duration_millis: 1000 }] }],
     };
     const asAdmin = page(endedDetail, "admin");
-    if (endedState === "failed") assert.match(asAdmin, /Recovery plan/); else assert.match(asAdmin, />Run again<\/button>/);
+    if (endedState === "failed") assert.match(asAdmin, /Dry run. Viewing this plan does not start a job/); else assert.match(asAdmin, />Run again<\/button>/);
     assert.doesNotMatch(asAdmin, />Cancel<\/button>/, `${endedState} admin hides Cancel`);
     assert.match(asAdmin, />Delete<\/button>/, `${endedState} admin shows Delete`);
 

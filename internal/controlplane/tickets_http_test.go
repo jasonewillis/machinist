@@ -234,7 +234,7 @@ func TestListTicketsPaginationAndBoardView(t *testing.T) {
 		}
 		state := tickets.StateDone
 		if i%2 == 1 {
-			state = tickets.StateFailed
+			state = tickets.StateCancelled
 		}
 		if _, _, err := f.store.Apply(t.Context(), created.ID, tickets.StateWorking, tickets.Transition{State: state}); err != nil {
 			t.Fatal(err)

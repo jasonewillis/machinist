@@ -11,7 +11,7 @@ import { State, relativeTime, useNow } from "./display.jsx";
 import {
   boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, jobState, listPageSize,
   mergeGateRisk, newestFirst, normalizeRepos, orderSources, paginationOf, quickCounts, quickFilters, quickKeys,
-  repoFilterLabel, reposOf, runningJobs, toggleQuick, sourceLabel, sortJobs, sourcesOf, ticketsPath,
+  repoFilterLabel, reposOf, runningJobs, toggleQuick, sourceLabel, sortJobs, sortJobsForTriage, sourcesOf, ticketsPath,
 } from "./jobs.js";
 import { PRChip } from "./pr-chip.jsx";
 import { RetryAction } from "./retry-job.jsx";
@@ -140,10 +140,18 @@ function JobList({ jobs, running, pagination, onPrev, onNext, bulk }) {
     if (current.direction === "asc") return { column, direction: "desc" };
     return { column: "", direction: "asc" };
   });
-  const rows = sort.column ? sortJobs(jobs, sort.column, sort.direction) : jobs;
+  const triage = sort.column === "triage";
+  const rows = triage ? sortJobsForTriage(jobs, running) : sort.column ? sortJobs(jobs, sort.column, sort.direction) : jobs;
   const selectableIds = bulk ? rows.filter(ticket => canSelectJob(ticket, running.has(ticket.id))).map(ticket => ticket.id) : [];
   const allChosen = selectableIds.length > 0 && selectableIds.every(id => bulk.selected.has(id));
   return <>
+    <div className="jobs-triage-sort">
+      <Button type="button" variant="outline" size="sm" aria-pressed={triage}
+        onClick={() => setSort({ column: triage ? "" : "triage", direction: "asc" })}>
+        Triage
+      </Button>
+      {triage && <span role="status">Status, then highest risk, then most recently updated{showPagination && " (this page only)"}.</span>}
+    </div>
     <div className="list-card"><table className="jobs">
       <thead><tr>
         {bulk && <th scope="col" className="job-select"><input type="checkbox" checked={allChosen} disabled={selectableIds.length === 0 || bulk.busy} onChange={() => bulk.setAll(allChosen ? [] : selectableIds)} aria-label="Select all jobs on this page" /></th>}
@@ -335,6 +343,7 @@ const boardSkeletonCards = [
   [["92px", "86%"], ["108px", "72%"]],
   [["84px", "82%"], ["96px", "68%"]],
   [["100px", "78%"]],
+  [["96px", "80%"]],
   [["88px", "84%"], ["104px", "74%"], ["92px", "66%"]],
 ];
 

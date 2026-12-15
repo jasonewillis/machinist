@@ -446,7 +446,7 @@ function RunAgain({ ticketID, fromStep = "", onDone, onSignedOut }) {
 }
 
 // AssistedRecovery presents the server's decision before any retry.
-function AssistedRecovery({ ticketID, recovery, onDone, onSignedOut }) {
+function AssistedRecovery({ ticketID, recovery, linkedPR, onDone, onSignedOut }) {
   const [note, setNote] = useState("");
   const [instruction, setInstruction] = useState("Continue from the saved checkpoint. Reassess the failed step using the change described above.");
   const [busy, setBusy] = useState(false);
@@ -461,7 +461,12 @@ function AssistedRecovery({ ticketID, recovery, onDone, onSignedOut }) {
     } finally { setBusy(false); }
   }
   return <section className="panel" aria-label="Recovery plan">
-    <h2>Recovery plan</h2><p>{recovery?.reason || "Recovery status is unavailable. Review the job before taking action."}</p>
+    <h2>Recovery plan</h2>
+    <p>Dry run. Viewing this plan does not start a job.</p>
+    <p>{recovery?.reason || "Recovery status is unavailable. Review the job before taking action."}</p>
+    {recovery?.action === "open_pr" && linkedPR && <Button asChild variant="outline" size="sm">
+      <a href={linkedPR} target="_blank" rel="noreferrer">Open linked PR</a>
+    </Button>}
     {recovery?.eligible && <>
       <p>Resume from {recovery.step}. Explain the concrete change that makes another attempt worthwhile. The runner verifies the saved checkout before continuing.</p>
       <label>What changed? <textarea value={note} maxLength={800} onChange={e => setNote(e.target.value)} /></label>
@@ -794,7 +799,7 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
         {isAdmin && finished && <DeleteJob ticketID={ticket.id} onSignedOut={onSignedOut} />}
       </div>
     </header>
-    {canRun && state === "failed" && <AssistedRecovery ticketID={ticket.id} recovery={detail.recovery} onDone={onChange} onSignedOut={onSignedOut} />}
+    {canRun && state === "failed" && <AssistedRecovery ticketID={ticket.id} recovery={detail.recovery} linkedPR={pr} onDone={onChange} onSignedOut={onSignedOut} />}
     <dl className="job-facts">
       <div><dt>Source</dt><dd className="job-source"><Source source={ticket.source} />{original && <a href={original} target="_blank" rel="noreferrer">{sourceLinkText(original)}<ArrowUpRight className="size-3.5" aria-hidden="true" /></a>}</dd></div>
       {parentID && <div><dt>Parent job</dt><dd><a className="job-parent-link" href={jobHref(parentID)}>{parentID}</a></dd></div>}

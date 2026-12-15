@@ -102,8 +102,8 @@ test("Board caps Done to 20 cards, keeps Queued and Running uncapped, and jumps 
 
     if (view === "board") {
       const doneLimit = Number(parsed.searchParams.get("done_limit") || 20);
-      const active = matching.filter(t => t.state === "working" || t.state === "pr_ready");
-      const done = matching.filter(t => t.state !== "working" && t.state !== "pr_ready");
+      const active = matching.filter(t => t.state === "working" || t.state === "pr_ready" || t.state === "failed");
+      const done = matching.filter(t => t.state !== "working" && t.state !== "pr_ready" && t.state !== "failed");
       const capped = done.slice(0, doneLimit);
       return {
         ok: true,
@@ -143,12 +143,13 @@ test("Board caps Done to 20 cards, keeps Queued and Running uncapped, and jumps 
   const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
   await act(async () => root.render(React.createElement(JobsPage, { runners, onSignedOut() {} })));
 
-  // Board shows all 12 Queued, all 11 Running, and caps Done to 20 cards while showing total 215.
+  // Board shows all 12 Queued, all 11 Running, and caps Done to 20 cards while showing total 172 (215 finished minus 43 failed, which get their own column).
   await eventually(() => assert.equal(document.querySelectorAll('[aria-labelledby="board-done"] .board-card').length, 20));
   assert.equal(document.querySelectorAll('[aria-labelledby="board-queued"] .board-card').length, 12, "all Queued jobs stay visible");
   assert.equal(document.querySelectorAll('[aria-labelledby="board-running"] .board-card').length, 11, "all Running jobs stay visible");
-  assert.equal(document.querySelector('#board-done .board-count').textContent, "215");
-  assert.match(document.querySelector(".board-column-summary").textContent, /Showing 20 of 215/);
+  assert.equal(document.querySelector('#board-done .board-count').textContent, "172");
+  assert.equal(document.querySelector('#board-failed .board-count').textContent, "43", "every failed job sits in the Failed column");
+  assert.match(document.querySelector(".board-column-summary").textContent, /Showing 20 of 172/);
 
   // Footer button switches to List view and fetches page 1 (limit=50&offset=0).
   const viewAll = document.querySelector(".board-view-all");
@@ -780,4 +781,32 @@ test("Jobs skeleton reserves room for the repo filter", { timeout: 30000 }, asyn
   await act(async () => root.render(React.createElement(JobsPage, { tickets: [], runners: [], loaded: false, role: "admin" })));
   assert.ok(document.querySelector(".jobs-skeleton .skeleton-job-repo-filter"));
   assert.ok(document.querySelector(".jobs-skeleton .skeleton-source-filter"));
+});
+
+test("Triage sorts by displayed status, risk, and newest update without changing filters", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => { await act(async () => root.unmount()); await server.close(); cleanup(); });
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const tickets = [
+    { ...makeTicket(1, { state: "pr_ready" }), merge_gate_risk: "high" },
+    makeTicket(2, { state: "failed" }),
+    { ...makeTicket(3, { state: "failed" }), merge_gate_risk: "medium" },
+    { ...makeTicket(4, { state: "failed" }), merge_gate_risk: "high" },
+    { ...makeTicket(5, { state: "failed", minutesAgo: 0 }), merge_gate_risk: "high" },
+    { ...makeTicket(6, { state: "pr_ready" }), merge_gate_risk: "low" },
+  ];
+  await act(async () => root.render(React.createElement(JobsPage, { tickets, runners: [], loaded: true, role: "viewer" })));
+  const ids = () => [...document.querySelectorAll(".jobs tbody .job-title")].map(cell => cell.textContent);
+  const triage = document.querySelector(".jobs-triage-sort button");
+  await act(async () => triage.click());
+  assert.equal(triage.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(ids(), [5, 4, 3, 2, 1, 6].map(id => `Job #${id}`));
+  await act(async () => document.querySelector('[data-filter="failed"]').click());
+  assert.deepEqual(ids(), [5, 4, 3, 2].map(id => `Job #${id}`));
+  await act(async () => [...document.querySelectorAll("th button")].find(button => button.textContent === "Job").click());
+  assert.equal(triage.getAttribute("aria-pressed"), "false");
+  assert.deepEqual(ids(), [2, 3, 4, 5].map(id => `Job #${id}`));
 });

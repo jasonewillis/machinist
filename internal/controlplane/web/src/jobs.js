@@ -117,6 +117,21 @@ export function sortJobs(tickets = [], column = "", direction = "asc") {
   });
 }
 
+const triageStatusOrder = ["failed", "needs_you", "waiting", "waiting_for_ci", "running", "queued", "done", "cancelled"];
+
+// Rank the displayed job status, then known risk, then updated time. Missing
+// risk and timestamps sort last within their respective groups.
+export function sortJobsForTriage(tickets = [], running = new Set()) {
+  const ranked = newestFirst(tickets).map(ticket => ({
+    ticket,
+    status: triageStatusOrder.indexOf(jobState(ticket, running.has(ticket.id))),
+    risk: jobSortColumns.risk(ticket) ?? 0,
+    updated: jobSortColumns.updated(ticket) ?? -Infinity,
+  }));
+  return ranked.sort((a, b) => a.status - b.status || b.risk - a.risk || b.updated - a.updated)
+    .map(({ ticket }) => ticket);
+}
+
 export function formatDuration(milliseconds) {
   if (!Number.isFinite(milliseconds) || milliseconds < 0) return "";
   const seconds = Math.floor(milliseconds / 1000);
@@ -136,6 +151,7 @@ export const boardColumns = [
   { key: "queued", label: "Queued" },
   { key: "running", label: "Running" },
   { key: "needs_you", label: "Review" },
+  { key: "failed", label: "Failed" },
   { key: "done", label: "Done" },
 ];
 
@@ -147,7 +163,7 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
       ? "running"
       : state === "waiting" || state === "needs_you"
         ? "needs_you"
-        : state === "queued" || state === "running"
+        : state === "queued" || state === "running" || state === "failed"
           ? state
           : "done";
     columns[bucket].push({ ticket, state });
@@ -156,6 +172,7 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
   columns.queued.sort((a, b) => at(a, "created_at") - at(b, "created_at"));
   columns.running.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
   columns.needs_you.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
+  columns.failed.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
   columns.done.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
   const doneTotal = columns.done.length;
   if (doneLimit > 0 && columns.done.length > doneLimit) {

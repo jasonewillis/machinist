@@ -51,7 +51,7 @@ test("helpers", () => {
   assert.equal(formatDuration(undefined), "");
 });
 
-test("the board puts each job in Queued, Running, Review or Done", () => {
+test("the board puts each job in Queued, Running, Review, Failed or Done", () => {
   const at = minutes => new Date(Date.UTC(2026, 10, 19, 12, minutes)).toISOString();
   const tickets = [
     { id: "q_new", state: "working", created_at: at(5), updated_at: at(5) },
@@ -69,7 +69,8 @@ test("the board puts each job in Queued, Running, Review or Done", () => {
   assert.deepEqual(board.queued.map(job => job.ticket.id), ["q_old", "q_new"], "the next to run is on top");
   assert.deepEqual(board.running.map(job => [job.ticket.id, job.state]), [["ci", "waiting_for_ci"], ["r", "running"]]);
   assert.deepEqual(board.needs_you.map(job => [job.ticket.id, job.state]), [["held", "needs_you"], ["gate", "waiting"], ["review", "needs_you"]]);
-  assert.deepEqual(board.done.map(job => [job.ticket.id, job.state]), [["bad", "failed"], ["ok", "done"], ["stop", "cancelled"]]);
+  assert.deepEqual(board.failed.map(job => [job.ticket.id, job.state]), [["bad", "failed"]], "failed jobs get their own column");
+  assert.deepEqual(board.done.map(job => [job.ticket.id, job.state]), [["ok", "done"], ["stop", "cancelled"]]);
 });
 
 test("each running job carries the step it is on and its last action", () => {
@@ -199,7 +200,7 @@ test("boardOf caps Done to the 20 most recent finished jobs while keeping Queued
     running.add(`r_${i}`);
   }
   for (let i = 0; i < 30; i++) {
-    tickets.push({ id: `d_${i}`, state: i % 2 === 0 ? "done" : "failed", created_at: at(i), updated_at: at(i) });
+    tickets.push({ id: `d_${i}`, state: i % 2 === 0 ? "done" : "cancelled", created_at: at(i), updated_at: at(i) });
   }
   const board = boardOf(tickets, running);
   assert.equal(boardDoneLimit, 20);

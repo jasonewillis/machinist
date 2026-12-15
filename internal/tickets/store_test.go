@@ -1012,7 +1012,7 @@ func TestListBoardTicketsCapsDoneTo20AndKeepsActiveUncapped(t *testing.T) {
 		ticket := createTicket(t, store, fmt.Sprintf("api:done:%d", i))
 		state := StateDone
 		if i%3 == 1 {
-			state = StateFailed
+			state = StateCancelled
 		} else if i%3 == 2 {
 			state = StateCancelled
 		}
