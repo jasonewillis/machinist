@@ -1949,30 +1949,26 @@ func (s *Store) DeleteTicket(ctx context.Context, ticketID string) error {
 var ErrStillWorking = errors.New("the job is still running")
 
 // Rerun starts a ticket's preset again from the first step, on the same branch.
-// It works on any ticket with nothing running: done, failed, cancelled, or with
-// its pull request open. A cancelled run that has not stopped yet still counts
-// as running. The request is logged as a comment from by, so the
-// next run sees it and the lost-runner count starts again.
+// It works on a done or cancelled ticket, or one with its pull request open.
+// Failed jobs and held gates cannot restart this way. A cancelled run that
+// has not stopped yet still counts as running. The request is logged as a
+// comment from by, so the next run sees it and the lost-runner count resets.
 func (s *Store) Rerun(ctx context.Context, ticketID, by string) (Ticket, error) {
-	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: "Run the job again."}}, "", "", "", false)
+	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: "Run the job again."}}, "", "", "")
 }
 
-// BulkRerun refuses failed tickets while holding the same lock used to start work.
-var ErrBulkRecoveryRequired = errors.New("failed jobs require individual recovery review")
+// ErrRecoveryRequired means a failed job or a denied/expired gate cannot restart generically.
+var ErrRecoveryRequired = errors.New("this job requires individual recovery review; inspect the job detail before restarting")
 
-func (s *Store) BulkRerun(ctx context.Context, ticketID, by string) (Ticket, error) {
-	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: "Run the job again."}}, "", "", "", true)
-}
-
-// RerunFromStep resumes a failed job from fromStep using the checkpoint saved
-// by its latest failed run. It returns ErrNoCheckpoint when the latest run has
+// RerunFromStep resumes an otherwise rerunnable job using a saved checkpoint.
+// Failed jobs must use Recover. It returns ErrNoCheckpoint when the latest run has
 // no saved checkpoint, or ErrStillWorking when a run is still active.
 func (s *Store) RerunFromStep(ctx context.Context, ticketID, by, fromStep string) (Ticket, error) {
 	fromStep = strings.TrimSpace(fromStep)
 	if fromStep == "" {
 		return Ticket{}, ErrInvalidResumeStep
 	}
-	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: fmt.Sprintf("Retry from step %s.", fromStep)}}, fromStep, "", "", false)
+	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: fmt.Sprintf("Retry from step %s.", fromStep)}}, fromStep, "", "")
 }
 
 // Comment is one comment to add to a ticket's log. Key, when set, is unique:
@@ -1982,25 +1978,22 @@ type Comment struct {
 	Key  string
 }
 
-// Reply adds comments to an ended ticket and runs it again on the same
-// branch. The new run's prompt is the whole log, so it sees them. It returns
-// ErrStillWorking while any run of the ticket is queued or running.
+// Reply adds comments to an eligible ended ticket and runs it again on the
+// same branch. The new run sees them in the log. Jobs that are still working,
+// failed, or held at a denied/expired gate are not restarted.
 func (s *Store) Reply(ctx context.Context, ticketID, by string, comments []Comment) (Ticket, error) {
-	return s.reply(ctx, ticketID, by, TouchReply, comments, "", "", "", false)
+	return s.reply(ctx, ticketID, by, TouchReply, comments, "", "", "")
 }
 
 // reply runs a ticket again and records it as one human touch of kind. When
 // fromStep is non-empty, the next run resumes from the latest failed run's
 // saved checkpoint starting at fromStep.
-func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments []Comment, fromStep, recoveryRunID, recoveryInstruction string, bulk bool) (Ticket, error) {
+func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments []Comment, fromStep, recoveryRunID, recoveryInstruction string) (Ticket, error) {
 	var ticket Ticket
 	err := s.inTx(ctx, func(tx querier) error {
 		var err error
 		if ticket, err = s.loadTicketForUpdate(ctx, tx, ticketID); err != nil {
 			return err
-		}
-		if bulk && ticket.State == StateFailed {
-			return ErrBulkRecoveryRequired
 		}
 		if ticket.State == StateWorking || ticket.State == StateWaiting {
 			return ErrStillWorking
@@ -2026,6 +2019,9 @@ func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments [
 		if active > 0 {
 			return ErrStillWorking
 		}
+		if recoveryRunID == "" && (ticket.State == StateFailed || recoveryGateHeld(ticket)) {
+			return ErrRecoveryRequired
+		}
 		checkpointRunID := ""
 		if recoveryRunID != "" {
 			decision, err := recoveryDecision(ctx, tx, ticket)
@@ -2044,6 +2040,9 @@ func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments [
 			checkpointRunID, cp, err = latestCheckpoint(ctx, tx, ticketID)
 			if err != nil {
 				return err
+			}
+			if recoveryRunID != "" && checkpointRunID != recoveryRunID {
+				return ErrRecoveryRequired
 			}
 			if err = checkPublishRetry(ctx, tx, checkpointRunID, cp.FailedStep, true); err != nil {
 				return err
@@ -2365,10 +2364,16 @@ type claimCandidate struct {
 // firstAccepted returns the first queued run whose ticket accept allows, or
 // ErrNotFound. When accept is non-nil it joins tickets in the same query to
 // avoid N+1 per-candidate ticket lookups.
-func firstAccepted(ctx context.Context, q querier, placeholders string, arguments []any, accept func(Ticket) bool) (claimCandidate, error) {
+func firstAccepted(ctx context.Context, q querier, placeholders string, arguments []any, accept func(Ticket) bool, recoveryRefs bool) (claimCandidate, error) {
+	// The reviewed instruction is tied to the immutable checkpoint ID at
+	// queue time. An old runner must not receive that checkpoint at all.
+	recoveryFilter := ""
+	if !recoveryRefs {
+		recoveryFilter = ` AND NOT EXISTS (SELECT 1 FROM ticket_entries e WHERE e.source_key='recovery:' || r.checkpoint_run_id AND e.ticket_id=r.ticket_id AND e.kind='recovery_instruction')`
+	}
 	if accept == nil {
 		var candidate claimCandidate
-		query := `SELECT id,ticket_id,kind FROM runs WHERE status=? AND kind='agent' AND harness IN (` + placeholders + `) ORDER BY seq ASC, id ASC LIMIT 1`
+		query := `SELECT r.id,r.ticket_id,r.kind FROM runs r WHERE r.status=? AND r.kind='agent' AND r.harness IN (` + placeholders + `)` + recoveryFilter + ` ORDER BY r.seq ASC, r.id ASC LIMIT 1`
 		if err := q.QueryRowContext(ctx, query, arguments...).Scan(&candidate.ID, &candidate.TicketID, &candidate.Kind); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return claimCandidate{}, ErrNotFound
@@ -2377,7 +2382,7 @@ func firstAccepted(ctx context.Context, q querier, placeholders string, argument
 		}
 		return candidate, nil
 	}
-	query := `SELECT r.id,r.ticket_id,r.kind,` + ticketColumnsT + ` FROM runs r JOIN tickets t ON t.id=r.ticket_id WHERE r.status=? AND r.kind='agent' AND r.harness IN (` + placeholders + `) ORDER BY r.seq ASC, r.id ASC`
+	query := `SELECT r.id,r.ticket_id,r.kind,` + ticketColumnsT + ` FROM runs r JOIN tickets t ON t.id=r.ticket_id WHERE r.status=? AND r.kind='agent' AND r.harness IN (` + placeholders + `)` + recoveryFilter + ` ORDER BY r.seq ASC, r.id ASC`
 	// Page through the queue, so runs this runner cannot take never hide a
 	// run it can behind them.
 	for offset := 0; ; offset += claimPage {
@@ -2426,6 +2431,12 @@ var errClaimContended = errors.New("claim contended")
 // allows to a runner, and marks waiting input as read by it. A nil accept
 // allows every ticket. It returns nil when no such run is queued.
 func (s *Store) ClaimRun(ctx context.Context, runner string, harnesses []string, leaseUntil time.Time, accept func(Ticket) bool) (*Claim, error) {
+	return s.ClaimRunWithRecoveryRefs(ctx, runner, harnesses, leaseUntil, accept, false)
+}
+
+// ClaimRunWithRecoveryRefs additionally allows assisted checkpoints when the
+// executing runner has advertised its exact-ref check.
+func (s *Store) ClaimRunWithRecoveryRefs(ctx context.Context, runner string, harnesses []string, leaseUntil time.Time, accept func(Ticket) bool, recoveryRefs bool) (*Claim, error) {
 	if len(harnesses) == 0 {
 		return nil, nil
 	}
@@ -2436,7 +2447,7 @@ func (s *Store) ClaimRun(ctx context.Context, runner string, harnesses []string,
 	}
 
 	for range maxClaimRetries {
-		candidate, err := firstAccepted(ctx, s.q(), placeholders, arguments, accept)
+		candidate, err := firstAccepted(ctx, s.q(), placeholders, arguments, accept, recoveryRefs)
 		if errors.Is(err, ErrNotFound) {
 			return nil, nil
 		}

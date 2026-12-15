@@ -30,7 +30,7 @@ func (s *Server) poll(w http.ResponseWriter, r *http.Request, tokenName string) 
 		writeRunError(w, err)
 		return
 	}
-	run, err := s.engine.Assign(r.Context(), tokenName, request.Harnesses, labels, request.Probed)
+	run, err := s.engine.AssignWithRecoveryRefs(r.Context(), tokenName, request.Harnesses, labels, request.Probed, request.Kind == "local" && request.VerifyRecoveryRefs)
 	if err != nil {
 		writeRunError(w, err)
 		return

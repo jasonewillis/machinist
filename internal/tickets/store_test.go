@@ -1152,7 +1152,7 @@ func TestRerunReopensAnEndedTicket(t *testing.T) {
 	if _, err := store.Rerun(t.Context(), ticket.ID, "alice"); err != ErrStillWorking {
 		t.Fatalf("working: err = %v", err)
 	}
-	if _, _, err := store.Apply(t.Context(), ticket.ID, StateWorking, Transition{State: StateFailed}); err != nil {
+	if _, _, err := store.Apply(t.Context(), ticket.ID, StateWorking, Transition{State: StateDone}); err != nil {
 		t.Fatal(err)
 	}
 	again, err := store.Rerun(t.Context(), ticket.ID, "alice")
@@ -1322,10 +1322,10 @@ func TestReplyAfterAMergeForgetsTheMergedPullRequest(t *testing.T) {
 	if again.PRNumber != 0 || again.MergedAt != nil || again.PRState != "" || again.PreviousPRNumber != 7 {
 		t.Fatalf("stale pull request: number = %d, previous = %d, merged_at = %v, state = %q", again.PRNumber, again.PreviousPRNumber, again.MergedAt, again.PRState)
 	}
-	// A subsequent rerun after failing with no PR preserves PreviousPRNumber.
+	// A subsequent rerun after completing with no PR preserves PreviousPRNumber.
 	second := claimRun(t, store, again).Run
-	if _, _, err := store.CompleteRun(t.Context(), RunCompletion{RunID: second.ID, Status: RunFailed}, func(Ticket, string) Transition {
-		return Transition{State: StateFailed, Message: "boom"}
+	if _, _, err := store.CompleteRun(t.Context(), RunCompletion{RunID: second.ID, Status: RunSucceeded}, func(Ticket, string) Transition {
+		return Transition{State: StateDone}
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1802,19 +1802,24 @@ func TestIssueContentionOnRerunAndReplyReturnsErrStillWorking(t *testing.T) {
 					t.Fatalf("Reply recorded source key despite ErrStillWorking: err = %v", err)
 				}
 
-				// Once the contending ticket ends, rerunning or replying succeeds again.
+				// Clearing contention alone must not authorize a failed restart.
 				if _, _, err := store.Apply(ctx, second.ID, activeState, Transition{State: StateDone}); err != nil {
 					t.Fatal(err)
 				}
 				if endedState == StateFailed {
-					resumed, err := store.RerunFromStep(ctx, first.ID, "alice", "review")
-					if err != nil || resumed.State != StateWorking {
-						t.Fatalf("RerunFromStep after contention cleared = (%+v, %v)", resumed, err)
+					for _, op := range []func() (Ticket, error){
+						func() (Ticket, error) { return store.Rerun(ctx, first.ID, "alice") },
+						func() (Ticket, error) { return store.RerunFromStep(ctx, first.ID, "alice", "review") },
+						func() (Ticket, error) {
+							return store.Reply(ctx, first.ID, "alice", []Comment{{Body: "Please try again", Key: replyKey}})
+						},
+					} {
+						if _, err := op(); !errors.Is(err, ErrRecoveryRequired) {
+							t.Fatalf("failed job restarted after contention cleared: %v", err)
+						}
 					}
-					// End again and verify Reply also succeeds.
-					if _, _, err := store.Apply(ctx, first.ID, StateWorking, Transition{State: StateFailed}); err != nil {
-						t.Fatal(err)
-					}
+					assertUnchanged(t, "failed recovery refusal")
+					return
 				}
 				replied, err := store.Reply(ctx, first.ID, "alice", []Comment{{Body: "Please try again", Key: replyKey}})
 				if err != nil || replied.State != StateWorking {
@@ -1837,7 +1842,7 @@ func TestIssueContentionOnRerunAndReplyReturnsErrStillWorking(t *testing.T) {
 		if err != nil || !created {
 			t.Fatalf("create first: created=%v err=%v", created, err)
 		}
-		if _, _, err := store.Apply(ctx, first.ID, StateWorking, Transition{State: StateFailed}); err != nil {
+		if _, _, err := store.Apply(ctx, first.ID, StateWorking, Transition{State: StateDone}); err != nil {
 			t.Fatal(err)
 		}
 

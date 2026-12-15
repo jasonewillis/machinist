@@ -146,15 +146,19 @@ func (d *Daemon) Run(ctx context.Context) error {
 }
 
 func (d *Daemon) serveSlot(ctx context.Context) {
+	// Only the in-process executor is tied to this binary. Docker and
+	// Kubernetes images may contain an older Machinist; don't offer recovery.
+	_, local := d.executor.(*Local)
 	wait := d.pollInterval
 	for ctx.Err() == nil {
 		var request runner.RunRequest
 		poll := protocol.PollRequest{
-			Harnesses: append(d.config.Harnesses(), d.installed...),
-			Labels:    d.config.Labels,
-			Probed:    d.installed != nil,
-			Kind:      d.config.Kind(),
-			Slots:     d.config.Slots,
+			Harnesses:          append(d.config.Harnesses(), d.installed...),
+			Labels:             d.config.Labels,
+			Probed:             d.installed != nil,
+			Kind:               d.config.Kind(),
+			Slots:              d.config.Slots,
+			VerifyRecoveryRefs: local && d.config.Kind() == "local",
 		}
 		err := d.client.Post(ctx, "/api/v1/runners/poll", poll, &request)
 		if rejectedToken(err) {

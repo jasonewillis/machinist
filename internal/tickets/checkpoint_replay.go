@@ -72,6 +72,10 @@ type Recovery struct {
 	Status   string `json:"status,omitempty"`
 }
 
+func recoveryGateHeld(ticket Ticket) bool {
+	return ticket.Gate != nil && (ticket.Gate.Decision == GateDecisionDenied || ticket.Gate.Decision == GateDecisionTimedOut)
+}
+
 func recoveryDecision(ctx context.Context, q querier, ticket Ticket) (Recovery, error) {
 	hold := func(reason string) (Recovery, error) { return Recovery{Action: "hold", Reason: reason}, nil }
 	if ticket.PRNumber != 0 {
@@ -80,7 +84,7 @@ func recoveryDecision(ctx context.Context, q querier, ticket Ticket) (Recovery, 
 	if ticket.State != StateFailed {
 		return hold("Recovery is available only for a failed job.")
 	}
-	if ticket.Gate != nil && (ticket.Gate.Decision == GateDecisionDenied || ticket.Gate.Decision == GateDecisionTimedOut) {
+	if recoveryGateHeld(ticket) {
 		return hold("The job stopped at an approval gate. Resolve that decision before starting more work.")
 	}
 	var id, status, step, resumed string
@@ -138,7 +142,7 @@ func (s *Store) Recover(ctx context.Context, ticketID, by, runID, step, note, in
 	if runID == "" || step == "" || len(note) < 10 || len(note) > 2000 || strings.ContainsAny(note, "\x00\r") || instruction == "" || len(instruction) > 1000 || strings.ContainsAny(instruction, "\x00\r") {
 		return Ticket{}, errors.New("provide a recovery note of 10 to 2000 bytes describing what changed")
 	}
-	return s.reply(ctx, ticketID, by, TouchRerun, nil, step, runID, "What changed: "+note+"\n\nRetry instruction: "+instruction, false)
+	return s.reply(ctx, ticketID, by, TouchRerun, nil, step, runID, "What changed: "+note+"\n\nRetry instruction: "+instruction)
 }
 
 // RecoveryInstruction is only loaded for the specific checkpoint being resumed.

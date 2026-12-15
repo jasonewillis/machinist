@@ -23,9 +23,12 @@ type PollRequest struct {
 	// Probed says the runner looked for its harnesses. The control plane then
 	// gives it only jobs whose agents it can run. A runner that did not look,
 	// such as a Kubernetes runner or one from before this, takes any job.
-	Probed bool   `json:"probed,omitempty"`
-	Kind   string `json:"kind,omitempty"`
-	Slots  int    `json:"slots,omitempty"`
+	Probed bool `json:"probed,omitempty"`
+	// VerifyRecoveryRefs advertises support in the actual executor (not just
+	// the runner daemon). Omitted by older runners and unverified images.
+	VerifyRecoveryRefs bool   `json:"verify_recovery_refs,omitempty"`
+	Kind               string `json:"kind,omitempty"`
+	Slots              int    `json:"slots,omitempty"`
 }
 
 type HeartbeatResponse struct {

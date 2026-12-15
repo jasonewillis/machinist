@@ -1197,12 +1197,12 @@ func TestMCPRerunJobIssueContention(t *testing.T) {
 		t.Fatalf("entries len = %d, want %d (err=%v)", len(afterEntries), len(beforeEntries), err)
 	}
 
-	// Once the active ticket ends, MCP rerun_job succeeds.
+	// Clearing contention does not let MCP authorize a restart of a failed job.
 	if _, _, err := f.store.Apply(ctx, second.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateDone}); err != nil {
 		t.Fatal(err)
 	}
-	reopened := decodeMCPToolJSON[mcpJobDetail](t, f.mcpTool(t, runToken, "rerun_job", map[string]any{"job_id": first.ID}))
-	if reopened.ID != first.ID || reopened.State != JobQueued {
-		t.Fatalf("reopened = %+v, want queued %s", reopened, first.ID)
+	res = f.mcpTool(t, runToken, "rerun_job", map[string]any{"job_id": first.ID})
+	if !res.IsError || len(res.Content) == 0 || !strings.Contains(res.Content[0].Text, "individual recovery review") {
+		t.Fatalf("expected recovery-required MCP error, got %+v", res)
 	}
 }

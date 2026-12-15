@@ -540,6 +540,9 @@ func (p *Poller) runReplies(ctx context.Context, order []string, batches map[str
 		case errors.Is(err, tickets.ErrStillWorking):
 			p.unallow()
 			wait("the job is running")
+		case errors.Is(err, tickets.ErrRecoveryRequired):
+			p.unallow()
+			fmt.Fprintf(p.log(), "machinist: %s replies on job %s did not restart it: %v\n", name, ticketID, err)
 		case err != nil:
 			return err
 		default:

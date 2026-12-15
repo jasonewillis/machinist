@@ -687,7 +687,7 @@ func TestRerunRouteAndPresetSteps(t *testing.T) {
 	if response, _ := f.call(t, http.MethodPost, path, f.token, nil); response.StatusCode != http.StatusConflict {
 		t.Fatalf("working: status = %d", response.StatusCode)
 	}
-	if _, _, err := f.store.Apply(t.Context(), ticket.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateFailed}); err != nil {
+	if _, _, err := f.store.Apply(t.Context(), ticket.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateDone}); err != nil {
 		t.Fatal(err)
 	}
 	response, body = f.call(t, http.MethodPost, path, f.token, nil)
@@ -1315,12 +1315,12 @@ func TestRerunIssueContentionReturnsConflict(t *testing.T) {
 	}
 	assertContended(tickets.StatePRReady)
 
-	// Ending the active issue ticket allows rerunning the earlier ticket again.
+	// Clearing contention does not authorize a generic failed-job restart.
 	if _, _, err := f.store.Apply(ctx, second.ID, tickets.StatePRReady, tickets.Transition{State: tickets.StateDone}); err != nil {
 		t.Fatal(err)
 	}
 	resp, body := f.call(t, http.MethodPost, "/api/v1/tickets/"+first.ID+"/rerun", f.token, nil)
-	if resp.StatusCode != http.StatusOK || decodeTicket(t, body).State != tickets.StateWorking {
-		t.Fatalf("rerun after contention cleared: status=%d body=%s", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), "individual recovery review") {
+		t.Fatalf("generic rerun after contention cleared: status=%d body=%s", resp.StatusCode, body)
 	}
 }

@@ -811,7 +811,7 @@ func TestConcurrentIssueContentionInRerunAndReply(t *testing.T) {
 				if err != nil || !created {
 					t.Fatalf("iter %d: create first: created=%v err=%v", i, created, err)
 				}
-				if _, _, err := store.Apply(ctx, first.ID, StateWorking, Transition{State: StateFailed}); err != nil {
+				if _, _, err := store.Apply(ctx, first.ID, StateWorking, Transition{State: StateDone}); err != nil {
 					t.Fatal(err)
 				}
 
@@ -861,8 +861,8 @@ func TestConcurrentIssueContentionInRerunAndReply(t *testing.T) {
 						t.Fatalf("iter %d: %s got ErrStillWorking without second ticket created (second=%+v created=%v)", i, mode, second, secondCreated)
 					}
 					gotFirst, err := store.Ticket(ctx, first.ID)
-					if err != nil || gotFirst.State != StateFailed {
-						t.Fatalf("iter %d: first ticket after ErrStillWorking = (%+v, %v), want failed", i, gotFirst, err)
+					if err != nil || gotFirst.State != StateDone {
+						t.Fatalf("iter %d: first ticket after ErrStillWorking = (%+v, %v), want done", i, gotFirst, err)
 					}
 					afterEntries, err := store.Entries(ctx, first.ID)
 					if err != nil || len(afterEntries) != len(beforeEntries) {

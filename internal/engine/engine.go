@@ -463,6 +463,12 @@ func EffectiveRunsOn(preset factory.Preset, ticketRunsOn []string) []string {
 // (an empty runs_on matches any runner). A probed runner, one that said which
 // harnesses it has, also gets only jobs whose preset's agents it can run.
 func (e *Engine) Assign(ctx context.Context, runnerName string, harnesses, labels []string, probed bool) (*runner.RunRequest, error) {
+	return e.AssignWithRecoveryRefs(ctx, runnerName, harnesses, labels, probed, false)
+}
+
+// AssignWithRecoveryRefs includes assisted recovery only for an explicitly
+// compatible executor.
+func (e *Engine) AssignWithRecoveryRefs(ctx context.Context, runnerName string, harnesses, labels []string, probed, recoveryRefs bool) (*runner.RunRequest, error) {
 	if _, err := os.Stat(brakeFile); err == nil {
 		return nil, nil // braked: queued jobs stay queued
 	}
@@ -491,7 +497,7 @@ func (e *Engine) Assign(ctx context.Context, runnerName string, harnesses, label
 		}
 		return HasAll(harnesses, cfg.factory.Needs(preset.WithOverride(ticket.Harness, ticket.Model)))
 	}
-	claim, err := e.Store.ClaimRun(ctx, runnerName, harnesses, e.now().Add(LeaseDuration), accept)
+	claim, err := e.Store.ClaimRunWithRecoveryRefs(ctx, runnerName, harnesses, e.now().Add(LeaseDuration), accept, recoveryRefs)
 	if err != nil {
 		return nil, err
 	}

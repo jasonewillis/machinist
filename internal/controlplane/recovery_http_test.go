@@ -51,10 +51,15 @@ func TestAssistedRecoveryHTTPKeepsCheckpointAndReviewedInstruction(t *testing.T)
 	if res.StatusCode != http.StatusOK || json.Unmarshal(body, &got) != nil || !got.Recovery.Eligible || got.Recovery.RunID != run.RunID {
 		t.Fatalf("unexpected recovery detail: status=%d body=%s", res.StatusCode, body)
 	}
-	held, heldBody := f.call(t, http.MethodPost, path+"/rerun", f.token, map[string]bool{"bulk": true})
-	if held.StatusCode != http.StatusConflict || !strings.Contains(string(heldBody), "individual recovery review") {
-		t.Fatalf("bulk submission bypassed the held state: %d %s", held.StatusCode, heldBody)
+	for _, action := range []any{nil, map[string]bool{"bulk": true}, map[string]string{"from_step": "review"}} {
+		for _, endpoint := range []string{path, "/machinist/jobs/" + ticket.ID} {
+			held, heldBody := f.call(t, http.MethodPost, endpoint+"/rerun", f.token, action)
+			if held.StatusCode != http.StatusConflict || !strings.Contains(string(heldBody), "individual recovery review") {
+				t.Fatalf("generic recovery request %#v: %d %s", action, held.StatusCode, heldBody)
+			}
+		}
 	}
+
 	request := map[string]string{
 		"from_step": "review", "recovery_run_id": run.RunID,
 		"recovery_note":        "Runner is back after the interruption.",
@@ -68,7 +73,33 @@ func TestAssistedRecoveryHTTPKeepsCheckpointAndReviewedInstruction(t *testing.T)
 	if res.StatusCode < 400 {
 		t.Fatalf("recovery accepted a duplicate click: %d", res.StatusCode)
 	}
-	resumed := assign()
+	tick()
+	poll := func(kind string, recoveryRefs bool) (*http.Response, []byte) {
+		t.Helper()
+		return f.call(t, http.MethodPost, "/api/v1/runners/poll", f.token, protocol.PollRequest{
+			Kind: kind, Harnesses: []string{protocol.StepsHarness}, VerifyRecoveryRefs: recoveryRefs,
+		})
+	}
+	for _, kind := range []string{"", "local", "docker", "kubernetes"} {
+		// A daemon's container transport is not evidence about its image.
+		result, payload := poll(kind, kind == "docker" || kind == "kubernetes")
+		if result.StatusCode != http.StatusNoContent {
+			t.Fatalf("incompatible %q runner: poll = %d, %s", kind, result.StatusCode, payload)
+		}
+	}
+	ordinary := f.assign(t, "ordinary-job")
+	tick()
+	res, body = poll("local", false)
+	var regular runner.RunRequest
+	if res.StatusCode != http.StatusOK || json.Unmarshal(body, &regular) != nil || regular.TicketID != ordinary.ID || regular.VerifyRecoveryRefs {
+		t.Fatalf("old local runner must still be offered ordinary work: %d %s", res.StatusCode, body)
+	}
+
+	res, body = poll("local", true)
+	var resumed runner.RunRequest
+	if res.StatusCode != http.StatusOK || json.Unmarshal(body, &resumed) != nil || resumed.TicketID != ticket.ID {
+		t.Fatalf("compatible local recovery poll = %d %s", res.StatusCode, body)
+	}
 	if resumed.ResumeFromStep != "review" || resumed.Checkpoint == nil ||
 		string(resumed.Checkpoint.Patch) != "saved patch" || !resumed.VerifyRecoveryRefs ||
 		!strings.Contains(resumed.Prompt, request["recovery_instruction"]) {

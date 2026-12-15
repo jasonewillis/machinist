@@ -9,7 +9,7 @@ import (
 	"github.com/owainlewis/machinist/internal/protocol"
 )
 
-func TestCheckpointPersistAndRerunFromStep(t *testing.T) {
+func TestCheckpointPersistAndRecover(t *testing.T) {
 	store := openStore(t)
 
 	ticket, _, err := store.CreateTicket(t.Context(), NewTicket{
@@ -50,7 +50,7 @@ func TestCheckpointPersistAndRerunFromStep(t *testing.T) {
 	}
 	if _, _, err := store.CompleteRun(t.Context(), RunCompletion{
 		RunID:      run1.ID,
-		Status:     RunFailed,
+		Status:     RunTimedOut,
 		FailedStep: "review",
 		Checkpoint: wantCP,
 		Stages: []protocol.StageResult{
@@ -81,7 +81,7 @@ func TestCheckpointPersistAndRerunFromStep(t *testing.T) {
 	}
 
 	// Resume from review.
-	resumedTicket, err := store.RerunFromStep(t.Context(), ticket.ID, "alice", "review")
+	resumedTicket, err := store.Recover(t.Context(), ticket.ID, "alice", run1.ID, "review", "Runner capacity restored.", "Review the saved work.")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestCheckpointPersistAndRerunFromStep(t *testing.T) {
 	if run2.ResumeFromStep != "review" || run2.CheckpointRunID != run1.ID {
 		t.Fatalf("run2 = %+v", run2)
 	}
-	claim2, err := store.ClaimRun(t.Context(), "runner-1", []string{protocol.StepsHarness}, store.now().Add(60_000_000_000), nil)
+	claim2, err := store.ClaimRunWithRecoveryRefs(t.Context(), "runner-1", []string{protocol.StepsHarness}, store.now().Add(60_000_000_000), nil, true)
 	if err != nil || claim2 == nil || claim2.Run.ResumeFromStep != "review" || claim2.Run.CheckpointRunID != run1.ID {
 		t.Fatalf("claim2 = %+v, err = %v", claim2, err)
 	}
@@ -159,11 +159,12 @@ func setupResumedRun(t *testing.T, store *Store, sourceKey string) (Ticket, Run,
 	}
 	if _, _, err := store.CompleteRun(t.Context(), RunCompletion{
 		RunID:      run1.ID,
-		Status:     RunFailed,
+		Status:     RunTimedOut,
 		FailedStep: "review",
 		Checkpoint: &protocol.Checkpoint{
 			FailedStep: "review",
 			HeadSHA:    "abc123",
+			BaseSHA:    "000base123",
 			BaseRef:    "origin/HEAD",
 			Patch:      []byte("patch-bytes"),
 		},
@@ -172,7 +173,7 @@ func setupResumedRun(t *testing.T, store *Store, sourceKey string) (Ticket, Run,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.RerunFromStep(t.Context(), ticket.ID, "alice", "review"); err != nil {
+	if _, err := store.Recover(t.Context(), ticket.ID, "alice", run1.ID, "review", "Runner capacity restored.", "Review the saved work."); err != nil {
 		t.Fatal(err)
 	}
 	run2, err := store.QueueRun(t.Context(), ticket.ID, protocol.StepsHarness)
@@ -182,7 +183,7 @@ func setupResumedRun(t *testing.T, store *Store, sourceKey string) (Ticket, Run,
 	if run2.ResumeFromStep != "review" || run2.CheckpointRunID != run1.ID {
 		t.Fatalf("run2 = %+v, want resume from review/%s", run2, run1.ID)
 	}
-	claim2, err := store.ClaimRun(t.Context(), "runner-1", []string{protocol.StepsHarness}, store.now().Add(60_000_000_000), nil)
+	claim2, err := store.ClaimRunWithRecoveryRefs(t.Context(), "runner-1", []string{protocol.StepsHarness}, store.now().Add(60_000_000_000), nil, true)
 	if err != nil || claim2 == nil || claim2.Run.ID != run2.ID {
 		t.Fatalf("claim2 = %+v, err = %v", claim2, err)
 	}
@@ -336,15 +337,16 @@ func TestStalePublishCheckpointIsNotReplayed(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			_, err = store.RerunFromStep(ctx, ticket.ID, "alice", "release")
-			if !tt.wantBlocked {
-				if err != nil {
-					t.Fatalf("unrelated checkpoint retry failed: %v", err)
-				}
-				return
+			decision, err := store.Recovery(ctx, ticket.ID)
+			want := "investigate"
+			if tt.wantBlocked {
+				want = "hold"
 			}
-			if !errors.Is(err, ErrStalePublishCheckpoint) {
-				t.Fatalf("error = %v, want stale checkpoint", err)
+			if err != nil || decision.Action != want || decision.Eligible {
+				t.Fatalf("recovery = %+v, err = %v, want %s", decision, err, want)
+			}
+			if _, err := store.RerunFromStep(ctx, ticket.ID, "alice", "release"); !errors.Is(err, ErrRecoveryRequired) {
+				t.Fatalf("unguarded checkpoint restart: %v", err)
 			}
 			got, err := store.Ticket(ctx, ticket.ID)
 			if err != nil || got.State != StateFailed {
@@ -354,8 +356,8 @@ func TestStalePublishCheckpointIsNotReplayed(t *testing.T) {
 			if err != nil || string(saved.Patch) != "saved work" {
 				t.Fatalf("checkpoint not preserved: %+v, err = %v", saved, err)
 			}
-			if _, err = store.Rerun(ctx, ticket.ID, "alice"); err != nil {
-				t.Fatalf("explicit fresh run was blocked: %v", err)
+			if _, err = store.Rerun(ctx, ticket.ID, "alice"); !errors.Is(err, ErrRecoveryRequired) {
+				t.Fatalf("unguarded full restart: %v", err)
 			}
 		})
 	}
@@ -387,13 +389,13 @@ func TestWorkflowRejectionPreservesCheckpointAndRefusesBlindReruns(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if decision, err := store.Recovery(ctx, ticket.ID); err != nil || decision.Action != "hold" || decision.Eligible {
+	if decision, err := store.Recovery(ctx, ticket.ID); err != nil || decision.Action != "hold" || decision.Eligible || decision.Reason != ErrWorkflowPublishDenied.Error() {
 		t.Fatalf("workflow refusal should never offer an investigation job: decision=%+v err=%v", decision, err)
 	}
-	if _, err := store.Rerun(ctx, ticket.ID, "alice"); !errors.Is(err, ErrWorkflowPublishDenied) {
+	if _, err := store.Rerun(ctx, ticket.ID, "alice"); !errors.Is(err, ErrRecoveryRequired) {
 		t.Fatalf("full rerun error = %v", err)
 	}
-	if _, err := store.RerunFromStep(ctx, ticket.ID, "alice", "release"); !errors.Is(err, ErrWorkflowPublishDenied) {
+	if _, err := store.RerunFromStep(ctx, ticket.ID, "alice", "release"); !errors.Is(err, ErrRecoveryRequired) {
 		t.Fatalf("checkpoint rerun error = %v", err)
 	}
 	if got, err := store.Ticket(ctx, ticket.ID); err != nil || got.State != StateFailed {
@@ -402,8 +404,8 @@ func TestWorkflowRejectionPreservesCheckpointAndRefusesBlindReruns(t *testing.T)
 	if _, saved, err := store.LatestCheckpoint(ctx, ticket.ID); err != nil || string(saved.Patch) != "saved work" {
 		t.Fatalf("checkpoint not preserved: %+v, err = %v", saved, err)
 	}
-	if _, err := store.Reply(ctx, ticket.ID, "alice", []Comment{{Body: "Revised scope: only change the documentation."}}); err != nil {
-		t.Fatalf("an explicit revised request was blocked: %v", err)
+	if _, err := store.Reply(ctx, ticket.ID, "alice", []Comment{{Body: "Revised scope: only change the documentation."}}); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatalf("tracker reply must not restart a failed job: %v", err)
 	}
 }
 
