@@ -424,11 +424,14 @@ func TestAssistedRecoveryBoundaries(t *testing.T) {
 		t.Fatalf("decision=%+v err=%v", decision, err)
 	}
 
-	for _, tc := range []struct{ change, undo, reason string }{
-		{`UPDATE tickets SET pr_number=42 WHERE id=?`, `UPDATE tickets SET pr_number=NULL WHERE id=?`, "pull request"},
-		{`UPDATE run_checkpoints SET head_sha=base_sha,patch=X'' WHERE run=?`, `UPDATE run_checkpoints SET head_sha='head',patch=X'7061746368' WHERE run=?`, "no recoverable changes"},
-		{`UPDATE runs SET status='failed' WHERE id=?`, `UPDATE runs SET status='timed_out' WHERE id=?`, "not a trusted timeout"},
-		{`UPDATE runs SET resume_from_step='review' WHERE id=?`, `UPDATE runs SET resume_from_step='' WHERE id=?`, "already been resumed"},
+	for _, tc := range []struct {
+		change, undo, reason string
+		undoArgs             []any
+	}{
+		{`UPDATE tickets SET pr_number=42 WHERE id=?`, `UPDATE tickets SET pr_number=NULL WHERE id=?`, "pull request", nil},
+		{`UPDATE run_checkpoints SET head_sha=base_sha,patch=NULL WHERE run=?`, `UPDATE run_checkpoints SET head_sha='head',patch=? WHERE run=?`, "no recoverable changes", []any{[]byte("patch")}},
+		{`UPDATE runs SET status='failed' WHERE id=?`, `UPDATE runs SET status='timed_out' WHERE id=?`, "not a trusted timeout", nil},
+		{`UPDATE runs SET resume_from_step='review' WHERE id=?`, `UPDATE runs SET resume_from_step='' WHERE id=?`, "already been resumed", nil},
 	} {
 		id := run.ID
 		if strings.Contains(tc.change, "tickets SET") {
@@ -441,7 +444,7 @@ func TestAssistedRecoveryBoundaries(t *testing.T) {
 		if err != nil || held.Eligible || !strings.Contains(held.Reason, tc.reason) {
 			t.Fatalf("held=%+v err=%v", held, err)
 		}
-		if _, err := store.q().ExecContext(t.Context(), tc.undo, id); err != nil {
+		if _, err := store.q().ExecContext(t.Context(), tc.undo, append(tc.undoArgs, id)...); err != nil {
 			t.Fatal(err)
 		}
 	}
