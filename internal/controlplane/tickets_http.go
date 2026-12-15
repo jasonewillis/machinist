@@ -166,7 +166,12 @@ func (s *Server) getTicket(w http.ResponseWriter, r *http.Request, _ string) {
 		return
 	}
 	loaded := s.factoryForTicket(ticket)
-	detail := map[string]any{"ticket": ticket, "entries": entries, "runs": runs, "figures": figures, "steps": presetStepsFrom(loaded, ticket.Agent, ticket.Harness, ticket.Model)}
+	recovery, err := s.store.Recovery(r.Context(), id)
+	if err != nil {
+		writeTicketError(w, err)
+		return
+	}
+	detail := map[string]any{"recovery": recovery, "ticket": ticket, "entries": entries, "runs": runs, "figures": figures, "steps": presetStepsFrom(loaded, ticket.Agent, ticket.Harness, ticket.Model)}
 	if ticket.ParentTicketID != "" {
 		detail["parent_id"] = ticket.ParentTicketID
 	}
@@ -546,7 +551,10 @@ func presetStepIndex(preset factory.Preset, name string) int {
 
 func (s *Server) rerunTicketWithBody(w http.ResponseWriter, r *http.Request, id, tokenName string) (tickets.Ticket, bool) {
 	var request struct {
-		FromStep string `json:"from_step"`
+		FromStep            string `json:"from_step"`
+		RecoveryRunID       string `json:"recovery_run_id"`
+		RecoveryNote        string `json:"recovery_note"`
+		RecoveryInstruction string `json:"recovery_instruction"`
 	}
 	if r.Body != nil {
 		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
@@ -555,6 +563,29 @@ func (s *Server) rerunTicketWithBody(w http.ResponseWriter, r *http.Request, id,
 			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
 			return tickets.Ticket{}, false
 		}
+	}
+	if request.RecoveryRunID != "" || request.RecoveryNote != "" || request.RecoveryInstruction != "" {
+		existing, err := s.store.Ticket(r.Context(), id)
+		if err != nil {
+			writeTicketError(w, err)
+			return tickets.Ticket{}, false
+		}
+		loaded := s.factoryForTicket(existing)
+		if loaded == nil {
+			writeError(w, http.StatusBadRequest, errors.New("pipeline is unavailable; recovery held"))
+			return tickets.Ticket{}, false
+		}
+		preset, ok := loaded.Preset(existing.Agent)
+		if !ok || presetStepIndex(preset, request.FromStep) <= 0 || (presetStepIndex(preset, "checkout") >= 0 && presetStepIndex(preset, request.FromStep) <= presetStepIndex(preset, "checkout")) {
+			writeError(w, http.StatusBadRequest, errors.New("saved step is unavailable in the current pipeline; recovery held"))
+			return tickets.Ticket{}, false
+		}
+		ticket, err := s.store.Recover(r.Context(), id, tokenName, request.RecoveryRunID, request.FromStep, request.RecoveryNote, request.RecoveryInstruction)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return tickets.Ticket{}, false
+		}
+		return ticket, true
 	}
 	fromStep := strings.TrimSpace(request.FromStep)
 	if fromStep == "" {

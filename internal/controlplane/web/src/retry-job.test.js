@@ -65,20 +65,11 @@ test("only failed cards get Retry as new job, and a permission rejection disable
   const card = id => cards().find(item => item.querySelector(`a[href="#/jobs/${id}"]`));
   assert.equal(card("t_ok").textContent.includes("Retry as new job"), false, "a done card has no retry button");
 
-  const plain = card("t_fail").querySelector("a.retry-as-new");
-  assert.ok(plain, "a failed card links to the new job form");
-  assert.equal(plain.getAttribute("href"), "#/new?retry=t_fail");
-
-  await eventually(() => {
-    const blocked = card("t_perm").querySelector("button");
-    assert.ok(blocked, "the permission-rejected card has a disabled button");
-    assert.equal(blocked.disabled, true);
-    assert.equal(blocked.title, unfixableMessage);
-    assert.match(blocked.getAttribute("aria-label"), /Retry as new job unavailable\. A new job would fail the same way/);
-    assert.equal(card("t_perm").querySelector("a.retry-as-new"), null);
-  });
-  // The ordinary failure stays a link once its reason is known.
-  assert.ok(card("t_fail").querySelector("a.retry-as-new"));
+  for (const id of ["t_fail", "t_perm"]) {
+    const link = [...card(id).querySelectorAll("a")].find(a => a.textContent.includes("Review recovery"));
+    assert.ok(link);
+    assert.equal(link.getAttribute("href"), `#/jobs/${id}`);
+  }
 
   await env.render(React.createElement(JobsPage, { tickets, loaded: true, role: "viewer", onSignedOut: () => {} }));
   assert.equal(document.body.textContent.includes("Retry as new job"), false, "viewers cannot start jobs");
@@ -115,7 +106,7 @@ test("the New job form opens pre-filled from the failed job and starts nothing b
   assert.equal(document.querySelector("#new-job-model").value, "gpt-5");
   assert.equal(
     document.querySelector("#new-job-prompt").value,
-    "Add a button\n\n---\nPrevious attempt failed (job t_fail)\nFailed step: test\nReason: step test: tests failed\n---",
+    "Add a button\n\n---\nPrevious attempt failed (job t_fail)\nFailed step: test\n---",
   );
   assert.match(document.querySelector(".page-warning").textContent, /Filled in from job t_fail/);
   assert.equal(calls.some(call => call.startsWith("POST")), false, "nothing is submitted");

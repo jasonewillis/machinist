@@ -20,13 +20,13 @@ test("other failures stay retryable", () => {
   assert.equal(unfixableFailure("refusing to allow a GitHub App to create or update workflow"), "");
 });
 
-test("the retry block names the job, step and reason", () => {
+test("the retry block excludes raw failure text", () => {
   assert.equal(
     retryBlock({ id: "t_1", step: "test", reason: " tests failed " }),
-    "---\nPrevious attempt failed (job t_1)\nFailed step: test\nReason: tests failed\n---",
+    "---\nPrevious attempt failed (job t_1)\nFailed step: test\n---",
   );
   assert.equal(retryBlock({ id: "t_1" }), "---\nPrevious attempt failed (job t_1)\n---");
-  assert.match(retryBlock({ id: "t_1", reason: "x".repeat(5000) }), /x{2000}…\n---$/);
+  assert.doesNotMatch(retryBlock({ id: "t_1", reason: "sensitive log" }), /sensitive log/);
   assert.equal(retryPrompt("Fix it\n\n", "---\nB\n---"), "Fix it\n\n---\nB\n---");
   assert.equal(retryPrompt("", "---\nB\n---"), "---\nB\n---");
 });
@@ -56,7 +56,7 @@ test("retryPrefill maps a failed job onto the form", () => {
     harness: "codex",
     model: "gpt-5",
     vars: { ticket: "42" },
-    prompt: "Add a button\n\n---\nPrevious attempt failed (job t_9)\nFailed step: test\nReason: step test: tests failed\n---",
+    prompt: "Add a button\n\n---\nPrevious attempt failed (job t_9)\nFailed step: test\n---",
     unfixable: "",
   });
 });

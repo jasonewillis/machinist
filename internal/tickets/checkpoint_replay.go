@@ -61,3 +61,84 @@ func checkPublishRetry(ctx context.Context, q querier, runID, failedStep string,
 	}
 	return nil
 }
+
+// Recovery describes the bounded, operator-assisted checkpoint path.
+type Recovery struct {
+	Eligible bool   `json:"eligible"`
+	Reason   string `json:"reason"`
+	RunID    string `json:"run_id,omitempty"`
+	Step     string `json:"step,omitempty"`
+}
+
+func recoveryDecision(ctx context.Context, q querier, ticket Ticket) (Recovery, error) {
+	hold := func(reason string) (Recovery, error) { return Recovery{Reason: reason}, nil }
+	if ticket.PRNumber != 0 {
+		return hold("A pull request is already linked; review it before taking further action.")
+	}
+	if ticket.State != StateFailed {
+		return hold("Recovery is available only for a failed job.")
+	}
+	var id, status, step, resumed string
+	err := q.QueryRowContext(ctx, `SELECT id,status,COALESCE(failed_step,''),COALESCE(resume_from_step,'') FROM runs WHERE ticket_id=? ORDER BY seq DESC,id DESC LIMIT 1`, ticket.ID).Scan(&id, &status, &step, &resumed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return hold("No failed run is available.")
+	}
+	if err != nil {
+		return Recovery{}, err
+	}
+	cp, err := loadRunCheckpoint(ctx, q, id)
+	if errors.Is(err, ErrNotFound) {
+		return hold("No saved checkpoint is available; review the job before revising it.")
+	}
+	if err != nil {
+		return Recovery{}, err
+	}
+	if step == "" || step == "checkout" || cp.FailedStep != step || cp.HeadSHA == "" || cp.BaseSHA == "" || cp.BaseRef == "" || (cp.HeadSHA == cp.BaseSHA && len(cp.Patch) == 0) {
+		return hold("The checkpoint has no recoverable changes or is incomplete; review and revise the job.")
+	}
+	var previous int
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE ticket_id=? AND resume_from_step=?`, ticket.ID, step).Scan(&previous); err != nil {
+		return Recovery{}, err
+	}
+	if resumed == step || previous > 0 {
+		return hold("This step has already been resumed and failed; review the failure before further action.")
+	}
+	if err := checkPublishRetry(ctx, q, id, step, true); err != nil {
+		return hold(err.Error())
+	}
+	if status != RunTimedOut {
+		return hold("The failure is not a trusted timeout; investigate it before retrying.")
+	}
+	return Recovery{Eligible: true, Reason: "The saved step timed out. Describe what changed before retrying; checkout will stop if the saved refs cannot be verified.", RunID: id, Step: step}, nil
+}
+
+func (s *Store) Recovery(ctx context.Context, ticketID string) (Recovery, error) {
+	ticket, err := s.Ticket(ctx, ticketID)
+	if err != nil {
+		return Recovery{}, err
+	}
+	return recoveryDecision(ctx, s.q(), ticket)
+}
+
+// Recover rechecks the exact checkpoint while holding the ticket transaction.
+func (s *Store) Recover(ctx context.Context, ticketID, by, runID, step, note, instruction string) (Ticket, error) {
+	note = strings.TrimSpace(note)
+	instruction = strings.TrimSpace(instruction)
+	if runID == "" || step == "" || len(note) < 10 || len(note) > 2000 || strings.ContainsAny(note, "\x00\r") || instruction == "" || len(instruction) > 1000 || strings.ContainsAny(instruction, "\x00\r") {
+		return Ticket{}, errors.New("provide a recovery note of 10 to 2000 bytes describing what changed")
+	}
+	return s.reply(ctx, ticketID, by, TouchRerun, nil, step, runID, "What changed: "+note+"\n\nRetry instruction: "+instruction)
+}
+
+// RecoveryInstruction is only loaded for the specific checkpoint being resumed.
+func (s *Store) RecoveryInstruction(ctx context.Context, ticketID, runID string) (string, error) {
+	if runID == "" {
+		return "", nil
+	}
+	var body string
+	err := s.q().QueryRowContext(ctx, `SELECT body FROM ticket_entries WHERE ticket_id=? AND kind='recovery_instruction' AND source_key=?`, ticketID, "recovery:"+runID).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return body, err
+}

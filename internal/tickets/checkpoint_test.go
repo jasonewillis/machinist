@@ -2,6 +2,7 @@ package tickets
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -400,5 +401,72 @@ func TestWorkflowRejectionPreservesCheckpointAndRefusesBlindReruns(t *testing.T)
 	}
 	if _, err := store.Reply(ctx, ticket.ID, "alice", []Comment{{Body: "Revised scope: only change the documentation."}}); err != nil {
 		t.Fatalf("an explicit revised request was blocked: %v", err)
+	}
+}
+
+func TestAssistedRecoveryBoundaries(t *testing.T) {
+	store := openStore(t)
+	ticket := createTicket(t, store, "api:recovery")
+	run, err := store.QueueRun(t.Context(), ticket.ID, protocol.StepsHarness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.ClaimRun(t.Context(), "runner", []string{protocol.StepsHarness}, store.now().Add(time.Minute), nil); err != nil {
+		t.Fatal(err)
+	}
+	cp := &protocol.Checkpoint{FailedStep: "review", HeadSHA: "head", BaseSHA: "base", BaseRef: "origin/main", Patch: []byte("patch")}
+	_, _, err = store.CompleteRun(t.Context(), RunCompletion{RunID: run.ID, Status: RunTimedOut, FailedStep: "review", Checkpoint: cp}, func(Ticket, string) Transition { return Transition{State: StateFailed} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision, err := store.Recovery(t.Context(), ticket.ID)
+	if err != nil || !decision.Eligible || decision.RunID != run.ID {
+		t.Fatalf("decision=%+v err=%v", decision, err)
+	}
+
+	for _, tc := range []struct{ change, undo, reason string }{
+		{`UPDATE tickets SET pr_number=42 WHERE id=?`, `UPDATE tickets SET pr_number=NULL WHERE id=?`, "pull request"},
+		{`UPDATE run_checkpoints SET head_sha=base_sha,patch=X'' WHERE run=?`, `UPDATE run_checkpoints SET head_sha='head',patch=X'7061746368' WHERE run=?`, "no recoverable changes"},
+		{`UPDATE runs SET status='failed' WHERE id=?`, `UPDATE runs SET status='timed_out' WHERE id=?`, "not a trusted timeout"},
+		{`UPDATE runs SET resume_from_step='review' WHERE id=?`, `UPDATE runs SET resume_from_step='' WHERE id=?`, "already been resumed"},
+	} {
+		id := run.ID
+		if strings.Contains(tc.change, "tickets SET") {
+			id = ticket.ID
+		}
+		if _, err := store.q().ExecContext(t.Context(), tc.change, id); err != nil {
+			t.Fatal(err)
+		}
+		held, err := store.Recovery(t.Context(), ticket.ID)
+		if err != nil || held.Eligible || !strings.Contains(held.Reason, tc.reason) {
+			t.Fatalf("held=%+v err=%v", held, err)
+		}
+		if _, err := store.q().ExecContext(t.Context(), tc.undo, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = store.Recover(t.Context(), ticket.ID, "alice", "stale", "review", "Increased timeout", "Continue review"); err == nil {
+		t.Fatal("accepted stale run")
+	}
+	if _, err = store.Recover(t.Context(), ticket.ID, "alice", run.ID, "review", "", "Continue review"); err == nil {
+		t.Fatal("accepted empty attestation")
+	}
+	if _, err = store.Recover(t.Context(), ticket.ID, "alice", run.ID, "review", "Increased timeout", "Continue review"); err != nil {
+		t.Fatal(err)
+	}
+	instruction, err := store.RecoveryInstruction(t.Context(), ticket.ID, run.ID)
+	if err != nil || !strings.Contains(instruction, "Increased timeout") {
+		t.Fatalf("instruction=%q err=%v", instruction, err)
+	}
+	entries, err := store.Entries(t.Context(), ticket.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(RenderLog(entries), "Increased timeout") {
+		t.Fatal("instruction leaked into normal log")
+	}
+	other, err := store.RecoveryInstruction(t.Context(), ticket.ID, "other")
+	if err != nil || other != "" {
+		t.Fatalf("unrelated instruction=%q err=%v", other, err)
 	}
 }

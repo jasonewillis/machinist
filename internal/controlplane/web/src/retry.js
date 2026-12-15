@@ -33,15 +33,10 @@ export function failedStep(runs = []) {
   return latest.failed_step || stages.find(stage => stage.state === "failed" || stage.state === "timed_out")?.name || "";
 }
 
-const maxReason = 2000;
-
 // retryBlock is the marked note appended to the prompt of a retried job.
-export function retryBlock({ id, step = "", reason = "" }) {
-  let text = String(reason ?? "").trim();
-  if (Array.from(text).length > maxReason) text = `${Array.from(text).slice(0, maxReason).join("").trim()}…`;
+export function retryBlock({ id, step = "" }) {
   const lines = ["---", `Previous attempt failed (job ${id})`];
   if (step) lines.push(`Failed step: ${step}`);
-  if (text) lines.push(`Reason: ${text}`);
   lines.push("---");
   return lines.join("\n");
 }
@@ -61,7 +56,7 @@ export function retryPrefill(detail, { repositories = [], pipelines = [] } = {})
   const original = entries.find(entry => entry.kind === "request")?.body || "";
   const failed = jobState(ticket, false) === "failed";
   const prompt = failed
-    ? retryPrompt(original, retryBlock({ id: ticket.id, step: failedStep(detail.runs), reason: failureReason(entries) }))
+    ? retryPrompt(original, retryBlock({ id: ticket.id, step: failedStep(detail.runs) }))
     : original;
   const pipeline = ticket.pipeline || ticket.preset || ticket.agent || "";
   return {
