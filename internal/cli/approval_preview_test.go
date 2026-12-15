@@ -23,3 +23,20 @@ func TestApprovalPreviewCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalRecheckCLI(t *testing.T) {
+	input := `{"shown":{"repository":"team/repo","policy":{"version":"v1"},"prs":[{"number":1}]},"current":{"repository":"team/repo","policy":{"version":"v1"},"prs":[{"number":1}]},"selected":[1]}`
+	var stdout, stderr bytes.Buffer
+	args := []string{"approval-preview", "recheck"}
+	if code := Execute(t.Context(), args, strings.NewReader(input), &stdout, &stderr, "test"); code != 0 {
+		t.Fatalf("exit %d: %s", code, &stderr)
+	}
+	if !strings.Contains(stdout.String(), `"still_eligible": false`) || !strings.Contains(stdout.String(), `"reason": "not_eligible_in_shown_snapshot"`) {
+		t.Fatalf("unexpected output: %s", &stdout)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Execute(t.Context(), args, strings.NewReader(input+"{}"), &stdout, &stderr, "test"); code == 0 || stdout.Len() != 0 {
+		t.Fatalf("invalid recheck produced a report: %s", &stdout)
+	}
+}

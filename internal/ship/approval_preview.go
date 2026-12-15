@@ -27,8 +27,9 @@ type ApprovalCandidate struct {
 	Number        int              `json:"number"`
 	Head          string           `json:"head"`
 	Base          string           `json:"base"`
-	State         string           `json:"state"`        // open_ready, draft or closed
-	Mergeability  string           `json:"mergeability"` // clean or conflict
+	BaseRef       string           `json:"base_ref,omitempty"` // Full refs/heads/...; required for batch recheck.
+	State         string           `json:"state"`              // open_ready, draft or closed
+	Mergeability  string           `json:"mergeability"`       // clean or conflict
 	Review        ApprovalEvidence `json:"review"`
 	Independent   bool             `json:"independent"`
 	Checks        ApprovalEvidence `json:"checks"`

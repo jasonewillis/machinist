@@ -1,0 +1,124 @@
+{
+  "shown": {
+    "repository": "team/repo",
+    "policy": {
+      "version": "v1",
+      "batch_paths": [
+        "docs/"
+      ]
+    },
+    "prs": [
+      {
+        "number": 11,
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "base_ref": "refs/heads/main",
+        "state": "open_ready",
+        "mergeability": "clean",
+        "review": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "result": "ready"
+        },
+        "independent": true,
+        "checks": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "result": "passed"
+        },
+        "hold": "owner",
+        "paths_complete": true,
+        "paths": [
+          "docs/help.md"
+        ]
+      },
+      {
+        "number": 12,
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "base_ref": "refs/heads/main",
+        "state": "open_ready",
+        "mergeability": "clean",
+        "review": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "result": "ready"
+        },
+        "independent": true,
+        "checks": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "result": "passed"
+        },
+        "hold": "owner",
+        "paths_complete": true,
+        "paths": [
+          "docs/help.md"
+        ]
+      }
+    ]
+  },
+  "current": {
+    "repository": "team/repo",
+    "policy": {
+      "version": "v1",
+      "batch_paths": [
+        "docs/"
+      ]
+    },
+    "prs": [
+      {
+        "number": 11,
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "base_ref": "refs/heads/main",
+        "state": "open_ready",
+        "mergeability": "clean",
+        "review": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "result": "ready"
+        },
+        "independent": true,
+        "checks": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "result": "passed"
+        },
+        "hold": "owner",
+        "paths_complete": true,
+        "paths": [
+          "docs/help.md"
+        ]
+      },
+      {
+        "number": 12,
+        "head": "cccccccccccccccccccccccccccccccccccccccc",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "base_ref": "refs/heads/main",
+        "state": "open_ready",
+        "mergeability": "clean",
+        "review": {
+          "head": "cccccccccccccccccccccccccccccccccccccccc",
+          "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "result": "ready"
+        },
+        "independent": true,
+        "checks": {
+          "head": "cccccccccccccccccccccccccccccccccccccccc",
+          "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "result": "passed"
+        },
+        "hold": "owner",
+        "paths_complete": true,
+        "paths": [
+          "docs/help.md"
+        ]
+      }
+    ]
+  },
+  "selected": [
+    11,
+    12
+  ]
+}
