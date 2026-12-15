@@ -410,6 +410,21 @@ test("failed jobs show the server recovery decision and require an attestation",
   assert.match(held, /Review the linked pull request/); assert.doesNotMatch(held, /Retry from/);
 });
 
+test("JobView explains terminal gate holds without offering Run again", { timeout: 30000 }, async context => {
+  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  context.after(() => server.close());
+  const { JobView } = await server.ssrLoadModule("/src/job-page.jsx");
+  const page = gate => renderToStaticMarkup(React.createElement(JobView, {
+    detail: { ticket: { ...ticket, state: "cancelled", gate }, runs: [] },
+  }));
+  assert.match(page(undefined), />Run again<\/button>/);
+  for (const [decision, message] of [["denied", "was denied"], ["timed_out", "timed out"]]) {
+    const html = page({ decision });
+    assert.doesNotMatch(html, />Run again<\/button>/);
+    assert.match(html, new RegExp(`approval gate ${message}`));
+  }
+});
+
 test("JobView displays non-empty job inputs under job facts and omits empty ones", { timeout: 30000 }, async context => {
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
   context.after(() => server.close());

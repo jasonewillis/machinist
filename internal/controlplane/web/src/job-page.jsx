@@ -4,6 +4,7 @@ import { copyText } from "@/lib/clipboard";
 import { api, SignedOutError } from "./api.js";
 import { AgentBadges } from "./agent-badge.jsx";
 import { harnessList, labelList, waitingForRunner } from "./agents.js";
+import { restartBlockedByGate } from "./bulk-rerun.js";
 import { State, relativeTime, useNow } from "./display.jsx";
 import { failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, stateLabels, resumableStep } from "./jobs.js";
 import { RiskBadge } from "./risk-badge.jsx";
@@ -759,6 +760,7 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
     .sort(([a], [b]) => a.localeCompare(b));
   const state = jobState(ticket, runs.some(run => run.status === "running"));
   const finished = isFinished(state);
+  const gateHeld = restartBlockedByGate(ticket);
   const canCancel = !finished || state === "needs_you";
   const pr = prLink(ticket);
   const original = sourceLink(ticket);
@@ -793,12 +795,15 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
       </div>
       <div className="job-actions">
         <State value={state} />
-        {canRun && finished && state !== "failed" && <RunAgain ticketID={ticket.id} onDone={onChange} onSignedOut={onSignedOut} />}
+        {canRun && finished && state !== "failed" && !gateHeld && <RunAgain ticketID={ticket.id} onDone={onChange} onSignedOut={onSignedOut} />}
 
         {canRun && canCancel && <CancelJob ticketID={ticket.id} onDone={onChange} onSignedOut={onSignedOut} />}
         {isAdmin && finished && <DeleteJob ticketID={ticket.id} onSignedOut={onSignedOut} />}
       </div>
     </header>
+    {state === "cancelled" && gateHeld && <p className="page-note" role="status">
+      This job cannot restart because its approval gate {ticket.gate.decision === "denied" ? "was denied" : "timed out"}.
+    </p>}
     {canRun && state === "failed" && <AssistedRecovery ticketID={ticket.id} recovery={detail.recovery} linkedPR={pr} onDone={onChange} onSignedOut={onSignedOut} />}
     <dl className="job-facts">
       <div><dt>Source</dt><dd className="job-source"><Source source={ticket.source} />{original && <a href={original} target="_blank" rel="noreferrer">{sourceLinkText(original)}<ArrowUpRight className="size-3.5" aria-hidden="true" /></a>}</dd></div>

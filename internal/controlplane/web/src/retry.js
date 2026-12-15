@@ -25,7 +25,9 @@ export function retryPrefill(detail, { repositories = [] } = {}) {
   const failedRun = recovery.run_id && Array.isArray(detail.runs)
     ? detail.runs.find(item => item?.id === recovery.run_id)
     : null;
-  const checkpoint = failedRun?.checkpoint === true ? "recorded; contents and refs unverified"
+  const preservedRun = recoveryLabel(recovery.preserved_checkpoint_run_id, "");
+  const checkpoint = preservedRun ? `prior checkpoint kept on run ${preservedRun} for inspection only; do not replay it`
+    : failedRun?.checkpoint === true ? "recorded; contents and refs unverified"
     : failedRun?.checkpoint === false ? "not available on the recorded run"
     : "unknown";
   const base = recoveryLabel(ticket.base_branch, "not recorded");

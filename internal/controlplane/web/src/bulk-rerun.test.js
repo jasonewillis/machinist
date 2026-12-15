@@ -56,6 +56,17 @@ test("running, queued and waiting jobs cannot be selected", () => {
   assert.equal(canSelectJob({ state: "waiting" }), false);
 });
 
+test("denied or expired approval gates are not selectable or sent to bulk rerun", async () => {
+  const byDecision = decision => ({ ticket: { id: decision, state: "cancelled", gate: { decision } } });
+  const ids = ["denied", "timed_out", "manual_cancel"];
+  const details = { denied: byDecision("denied"), timed_out: byDecision("timed_out"), manual_cancel: { ticket: { state: "cancelled" } } };
+  assert.deepEqual(ids.map(id => canSelectJob(details[id].ticket)), [false, false, true]);
+  const calls = [];
+  const results = await bulkRerun(ids, "full", { api: fakeApi(details, calls) });
+  assert.deepEqual(results.map(r => r.status), ["skipped", "skipped", "started"]);
+  assert.deepEqual(calls.filter(c => c.options.method === "POST").map(c => c.path), ["/api/v1/tickets/manual_cancel/rerun"]);
+});
+
 import { readFileSync } from "node:fs";
 test("the checkbox column sits above the stretched row link so clicking a box selects instead of opening the job", () => {
   const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");

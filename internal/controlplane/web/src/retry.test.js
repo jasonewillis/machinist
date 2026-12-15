@@ -56,3 +56,13 @@ test("drafts a close-or-fix decision from the exact run, without copying untrust
   request.recovery.run_id = "run_missing";
   assert.match(retryPrefill(request, { repositories }).prompt, /Checkpoint: unknown/);
 });
+
+test("a failed assisted attempt points to the prior checkpoint as evidence only", () => {
+  const { prompt } = retryPrefill({
+    ...detail,
+    recovery: { action: "investigate", run_id: "run_attempt", status: "failed", step: "checkout", preserved_checkpoint_run_id: "run_source" },
+    runs: [{ id: "run_attempt", checkpoint: false }, { id: "run_source", checkpoint: true }],
+  }, { repositories: ["example/app"] });
+  assert.match(prompt, /run run_attempt; stopped at checkout/);
+  assert.match(prompt, /prior checkpoint kept on run run_source for inspection only; do not replay it/);
+});

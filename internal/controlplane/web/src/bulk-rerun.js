@@ -1,11 +1,14 @@
 import { jobState } from "./jobs.js";
 import { SignedOutError } from "./api.js";
 
-// Jobs in these states are still working or waiting on a gate, so they cannot
-// be started again from the list.
+export function restartBlockedByGate(ticket) {
+  return ["denied", "timed_out"].includes(ticket?.gate?.decision);
+}
+
+// Active, failed, and gate-held jobs cannot be started again from the list.
 export function canSelectJob(ticket, running = false) {
   const state = jobState(ticket, running);
-  return !["running", "queued", "waiting", "failed"].includes(state);
+  return !["running", "queued", "waiting", "failed"].includes(state) && !restartBlockedByGate(ticket);
 }
 
 // Bulk starts nonfailed jobs only, after rechecking current state.
@@ -17,7 +20,7 @@ export async function bulkRerun(ids, mode, { api, onProgress } = {}) {
     try {
       const detail = await api(path);
       if (!detail?.ticket || !canSelectJob(detail.ticket)) {
-        result = { id, status: "skipped", message: "Job is missing, failed, or still working; review it individually." };
+        result = { id, status: "skipped", message: "Job is missing, active, failed, or held at a gate; review it individually." };
       } else if (mode !== "full") {
         result = { id, status: "skipped", message: "Bulk resume is unavailable; review recovery individually." };
       } else {
