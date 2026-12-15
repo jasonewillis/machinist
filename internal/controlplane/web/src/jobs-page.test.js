@@ -859,7 +859,7 @@ test("manual evidence preview fails closed and never calls network", { timeout: 
   const preview = () => [...document.querySelectorAll("button")].find(b => b.textContent === "Preview only");
   await set(JSON.stringify({dependencies:[{id:"team/repo#1",type:"job",state:"open",prerequisites:["missing"]}],reviews:[{number:3,state:"OPEN",draft:false,head:"a".repeat(40),checks:"SUCCESS"}]}));
   await act(async () => preview().click());
-  assert.match(document.querySelector('[aria-label="Manual preview results"]').textContent,/missing \(missing\).*sequence: unknown/s);
+  assert.match(document.querySelector('[aria-label="Manual preview results"]').textContent,/missing \(unknown, missing\).*sequence: unknown/s);
   assert.match(document.querySelector('[aria-label="Manual preview results"]').textContent,/verify evidence/);
   await set("{broken");
   assert.equal(document.querySelector('[aria-label="Manual preview results"]'),null);
