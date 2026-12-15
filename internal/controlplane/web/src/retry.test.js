@@ -19,7 +19,7 @@ test("an uncertain failure gets an investigation draft with bounded metadata, no
   assert.equal(filled.pipeline, undefined);
   assert.match(filled.prompt, /run run_a; stopped at review; run status timed_out/);
   assert.match(filled.prompt, /root cause is not verified/);
-  assert.match(filled.prompt, /do not edit, publish, merge, deploy/);
+  assert.match(filled.prompt, /do not edit, close, publish, merge, deploy/);
   assert.doesNotMatch(filled.prompt, /Add a button|tests failed|gpt-5/);
 });
 test("the fresh draft is not a bypass for linked PRs, holds, safe resumes or unknown policy", () => {
@@ -37,4 +37,22 @@ test("#/new?retry=<id> is a route and survives encoding", () => {
   assert.deepEqual(routeFromHash("#/new"), { view: "new", jobID: "" });
   assert.equal(redirectFor("#/new?retry=t_1", "viewer"), "#/jobs");
   assert.equal(redirectFor("#/new?retry=t_1", "admin"), "");
+});
+
+test("drafts a close-or-fix decision from the exact run, without copying untrusted content", () => {
+  const repositories = ["example/app"];
+  const request = {
+    ...detail,
+    ticket: { ...detail.ticket, base_branch: "build/next" },
+    recovery: { action: "investigate", run_id: "run_a", status: "timed_out", step: "review", reason: "DO_NOT_COPY_FOREIGN_TEXT" },
+    runs: [{ id: "run_a", checkpoint: true }, { id: "run_b", checkpoint: false }],
+  };
+  const draft = retryPrefill(request, { repositories }).prompt;
+  assert.equal(retryPrefill(request, { repositories }).prompt, draft);
+  assert.match(draft, /build\/next\. Checkpoint: recorded; contents and refs unverified/);
+  assert.match(draft, /A timeout alone is not a root cause/);
+  assert.match(draft, /CONTINUE EXISTING PR.*READY TO CLOSE.*PROPOSE FIX.*NEEDS DECISION/);
+  assert.doesNotMatch(draft, /DO_NOT_COPY_FOREIGN_TEXT/);
+  request.recovery.run_id = "run_missing";
+  assert.match(retryPrefill(request, { repositories }).prompt, /Checkpoint: unknown/);
 });

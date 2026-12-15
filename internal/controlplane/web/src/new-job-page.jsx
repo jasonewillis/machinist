@@ -126,7 +126,7 @@ export function NewJobPage({ role = "admin", retryID = "", onSignedOut }) {
       setLoadError("");
       setRetryNote(null);
       if (retryID) {
-        // Pre-fill only. The person edits what they like and presses Start.
+        // Pre-fill only. This page lets an operator copy a draft, not dispatch work.
         let filled = null;
         try {
           filled = retryPrefill(await api(`/api/v1/tickets/${encodeURIComponent(retryID)}`), { repositories: repositories.repositories, pipelines: pipelineList });
