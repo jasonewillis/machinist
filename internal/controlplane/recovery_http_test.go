@@ -51,6 +51,10 @@ func TestAssistedRecoveryHTTPKeepsCheckpointAndReviewedInstruction(t *testing.T)
 	if res.StatusCode != http.StatusOK || json.Unmarshal(body, &got) != nil || !got.Recovery.Eligible || got.Recovery.RunID != run.RunID {
 		t.Fatalf("unexpected recovery detail: status=%d body=%s", res.StatusCode, body)
 	}
+	held, heldBody := f.call(t, http.MethodPost, path+"/rerun", f.token, map[string]bool{"bulk": true})
+	if held.StatusCode != http.StatusConflict || !strings.Contains(string(heldBody), "individual recovery review") {
+		t.Fatalf("bulk submission bypassed the held state: %d %s", held.StatusCode, heldBody)
+	}
 	request := map[string]string{
 		"from_step": "review", "recovery_run_id": run.RunID,
 		"recovery_note":        "Runner is back after the interruption.",

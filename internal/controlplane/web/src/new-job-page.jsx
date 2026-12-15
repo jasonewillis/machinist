@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, FolderGit2, LoaderCircle, Play, Plus } from "lucide-react";
+import { copyText } from "@/lib/clipboard";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Select } from "@/components/ui/select";
@@ -92,6 +93,7 @@ export function NewJobPage({ role = "admin", retryID = "", onSignedOut }) {
   const [loadError, setLoadError] = useState("");
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
   const [pending, setPending] = useState(false);
   const lastKey = useRef(null);
   const loadSeq = useRef(0);
@@ -132,18 +134,19 @@ export function NewJobPage({ role = "admin", retryID = "", onSignedOut }) {
           if (failure instanceof SignedOutError) throw failure;
         }
         if (!mounted.current || seq !== loadSeq.current) return;
-        if (!filled) {
-          setRetryNote({ id: retryID, failed: true });
+        setPipeline("");
+        setInputs({});
+        if (!filled || filled.blocked) {
+          setRepo("");
+          setPrompt("");
+          setRetryNote({ id: retryID, blocked: true });
         } else {
-          const chosenPipeline = pipelineList.find(item => item.name === filled.pipeline) || firstPipelineObj;
-          if (filled.repo) setRepo(filled.repo);
-          if (filled.pipeline) setPipeline(filled.pipeline);
-          setInputs(initialInputValues(chosenPipeline, filled.vars));
-          setBaseBranch(filled.baseBranch);
-          setHarness(filled.harness);
-          setModel(filled.model);
+          setRepo(filled.repo);
+          setBaseBranch("");
+          setHarness("");
+          setModel("");
           setPrompt(filled.prompt);
-          setRetryNote({ id: filled.id, unfixable: filled.unfixable });
+          setRetryNote({ id: filled.id, investigation: true });
         }
       }
     } catch (failure) {
@@ -182,7 +185,7 @@ export function NewJobPage({ role = "admin", retryID = "", onSignedOut }) {
     if (next !== harness) setModel("");
   }
 
-  const ready = canStart({ pipeline, repo, prompt, inputs, pipelineInputs: declaredInputs }) && !pending;
+  const ready = canStart({ pipeline, repo, prompt, inputs, pipelineInputs: declaredInputs }) && !pending && !retryID;
   async function submit(event) {
     event.preventDefault();
     if (!ready) return;
@@ -218,9 +221,9 @@ export function NewJobPage({ role = "admin", retryID = "", onSignedOut }) {
     {!options && loadError && <ErrorBanner message={loadError} onRetry={retryLoad} retrying={retrying} />}
     {options && !options.repositories.length && <NewJobNoRepos isAdmin={role === "admin"} />}
     {options && retryNote && <p className="page-warning" role="status">
-      {retryNote.failed
-        ? <>Could not load job {retryNote.id}, so the form is empty.</>
-        : <>Filled in from <a href={jobHref(retryNote.id)}>job {retryNote.id}</a>. Change anything, then start it.{retryNote.unfixable ? <> {retryNote.unfixable}</> : null}</>}
+      {retryNote.blocked
+        ? <>A new investigation is not available from <a href={jobHref(retryNote.id)}>job {retryNote.id}</a>. Go back and review its recovery decision.</>
+        : <>Drafted from <a href={jobHref(retryNote.id)}>job {retryNote.id}</a>. Review and copy the investigation prompt. This draft cannot start a job.</>}
     </p>}
     {options && options.repositories.length > 0 && options.runnersLoaded && !hasOnlineRunner(options.runners) && (
       <p className="page-warning" role="status">
@@ -251,7 +254,8 @@ export function NewJobPage({ role = "admin", retryID = "", onSignedOut }) {
       </div>
       <div>
         <label className="field-label" htmlFor="new-job-pipeline">Pipeline</label>
-        <Select id="new-job-pipeline" value={pipeline} onChange={changePipeline} disabled={pending} aria-describedby="new-job-pipeline-about">
+        <Select id="new-job-pipeline" value={pipeline} onChange={changePipeline} disabled={pending || Boolean(retryID)} aria-describedby="new-job-pipeline-about">
+          {retryID && <option value="" disabled>Choose a pipeline</option>}
           {options.pipelines.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
         </Select>
         {chosen && <div id="new-job-pipeline-about" className="preset-about">
@@ -309,11 +313,14 @@ export function NewJobPage({ role = "admin", retryID = "", onSignedOut }) {
       </div>
       {error && <ErrorBanner message={error} />}
       <div className="new-job-actions">
-        <Button type="submit" disabled={!ready} aria-busy={pending || undefined}>
+        {retryID ? <Button type="button" disabled={!retryNote?.investigation || !prompt.trim()} onClick={async () => {
+          setError("");
+          try { await copyText(prompt); setCopied(true); } catch { setError("Could not copy. Select and copy the prompt from the editor."); }
+        }}>{copied ? "Copied" : "Copy investigation prompt"}</Button> : <Button type="submit" disabled={!ready} aria-busy={pending || undefined}>
           {pending ? <LoaderCircle className="size-4 state-working" aria-hidden="true" /> : <Play className="size-4" aria-hidden="true" />}
           {pending ? "Starting" : "Start job"}
-        </Button>
-        <span className="field-hint new-job-shortcut">Ctrl or ⌘ + Enter</span>
+        </Button>}
+        {!retryID && <span className="field-hint new-job-shortcut">Ctrl or ⌘ + Enter</span>}
       </div>
     </form>}
   </div>;

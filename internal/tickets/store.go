@@ -1888,7 +1888,14 @@ var ErrStillWorking = errors.New("the job is still running")
 // as running. The request is logged as a comment from by, so the
 // next run sees it and the lost-runner count starts again.
 func (s *Store) Rerun(ctx context.Context, ticketID, by string) (Ticket, error) {
-	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: "Run the job again."}}, "")
+	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: "Run the job again."}}, "", "", "", false)
+}
+
+// BulkRerun refuses failed tickets while holding the same lock used to start work.
+var ErrBulkRecoveryRequired = errors.New("failed jobs require individual recovery review")
+
+func (s *Store) BulkRerun(ctx context.Context, ticketID, by string) (Ticket, error) {
+	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: "Run the job again."}}, "", "", "", true)
 }
 
 // RerunFromStep resumes a failed job from fromStep using the checkpoint saved
@@ -1899,7 +1906,7 @@ func (s *Store) RerunFromStep(ctx context.Context, ticketID, by, fromStep string
 	if fromStep == "" {
 		return Ticket{}, ErrInvalidResumeStep
 	}
-	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: fmt.Sprintf("Retry from step %s.", fromStep)}}, fromStep)
+	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: fmt.Sprintf("Retry from step %s.", fromStep)}}, fromStep, "", "", false)
 }
 
 // Comment is one comment to add to a ticket's log. Key, when set, is unique:
@@ -1913,18 +1920,21 @@ type Comment struct {
 // branch. The new run's prompt is the whole log, so it sees them. It returns
 // ErrStillWorking while any run of the ticket is queued or running.
 func (s *Store) Reply(ctx context.Context, ticketID, by string, comments []Comment) (Ticket, error) {
-	return s.reply(ctx, ticketID, by, TouchReply, comments, "")
+	return s.reply(ctx, ticketID, by, TouchReply, comments, "", "", "", false)
 }
 
 // reply runs a ticket again and records it as one human touch of kind. When
 // fromStep is non-empty, the next run resumes from the latest failed run's
 // saved checkpoint starting at fromStep.
-func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments []Comment, fromStep string, recovery ...string) (Ticket, error) {
+func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments []Comment, fromStep, recoveryRunID, recoveryInstruction string, bulk bool) (Ticket, error) {
 	var ticket Ticket
 	err := s.inTx(ctx, func(tx querier) error {
 		var err error
 		if ticket, err = s.loadTicketForUpdate(ctx, tx, ticketID); err != nil {
 			return err
+		}
+		if bulk && ticket.State == StateFailed {
+			return ErrBulkRecoveryRequired
 		}
 		if ticket.State == StateWorking || ticket.State == StateWaiting {
 			return ErrStillWorking
@@ -1951,15 +1961,15 @@ func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments [
 			return ErrStillWorking
 		}
 		checkpointRunID := ""
-		if len(recovery) > 0 {
+		if recoveryRunID != "" {
 			decision, err := recoveryDecision(ctx, tx, ticket)
 			if err != nil {
 				return err
 			}
-			if !decision.Eligible || decision.RunID != recovery[0] || decision.Step != fromStep {
+			if !decision.Eligible || decision.RunID != recoveryRunID || decision.Step != fromStep {
 				return fmt.Errorf("recovery is no longer eligible: %s", decision.Reason)
 			}
-			if err = insertEntry(ctx, tx, ticketID, "recovery_instruction", by, recovery[1], "recovery:"+decision.RunID, s.now()); err != nil {
+			if err = insertEntry(ctx, tx, ticketID, "recovery_instruction", by, recoveryInstruction, "recovery:"+decision.RunID, s.now()); err != nil {
 				return err
 			}
 		}

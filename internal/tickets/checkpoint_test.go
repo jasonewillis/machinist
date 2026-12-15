@@ -387,6 +387,9 @@ func TestWorkflowRejectionPreservesCheckpointAndRefusesBlindReruns(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if decision, err := store.Recovery(ctx, ticket.ID); err != nil || decision.Action != "hold" || decision.Eligible {
+		t.Fatalf("workflow refusal should never offer an investigation job: decision=%+v err=%v", decision, err)
+	}
 	if _, err := store.Rerun(ctx, ticket.ID, "alice"); !errors.Is(err, ErrWorkflowPublishDenied) {
 		t.Fatalf("full rerun error = %v", err)
 	}

@@ -3,7 +3,6 @@ import test from "node:test";
 import React, { act } from "react";
 import { JSDOM } from "jsdom";
 import { createServer } from "vite";
-import { unfixableMessage } from "./retry.js";
 
 async function eventually(check, attempts = 60) {
   for (let i = 0; i < attempts; i++) {
@@ -90,6 +89,7 @@ test("the New job form opens pre-filled from the failed job and starts nothing b
       if (url === "/api/v1/tickets/t_fail") return reply(200, {
         ticket: ticket("t_fail", "failed", { pipeline: "review", base_branch: "develop", harness: "codex", model: "gpt-5" }),
         entries: [{ kind: "request", body: "Add a button" }, { kind: "message", body: "step test: tests failed" }],
+        recovery: { action: "investigate", run_id: "run_fixture", step: "test", status: "failed" },
         runs: [{ failed_step: "test" }],
       });
       return reply(404, { error: `unexpected ${url}` });
@@ -98,18 +98,17 @@ test("the New job form opens pre-filled from the failed job and starts nothing b
   const { NewJobPage } = await env.server.ssrLoadModule("/src/new-job-page.jsx");
   await env.render(React.createElement(NewJobPage, { retryID: "t_fail", onSignedOut: () => {} }));
 
-  await eventually(() => assert.equal(document.querySelector("#new-job-prompt").value.includes("Previous attempt failed"), true));
+  await eventually(() => assert.match(document.querySelector("#new-job-prompt").value, /run run_fixture; stopped at test; run status failed/));
   assert.equal(document.querySelector("#new-job-repo").value, "example/app");
-  assert.equal(document.querySelector("#new-job-base-branch").value, "develop");
-  assert.equal(document.querySelector("#new-job-pipeline").value, "review");
-  assert.equal(document.querySelector("#new-job-harness").value, "codex");
-  assert.equal(document.querySelector("#new-job-model").value, "gpt-5");
-  assert.equal(
-    document.querySelector("#new-job-prompt").value,
-    "Add a button\n\n---\nPrevious attempt failed (job t_fail)\nFailed step: test\n---",
-  );
-  assert.match(document.querySelector(".page-warning").textContent, /Filled in from job t_fail/);
-  assert.equal(calls.some(call => call.startsWith("POST")), false, "nothing is submitted");
+  assert.equal(document.querySelector("#new-job-pipeline").value, "");
+  assert.equal(document.querySelector("#new-job-pipeline").disabled, true);
+  assert.doesNotMatch(document.querySelector("#new-job-prompt").value, /Add a button|tests failed/);
+  assert.match(document.querySelector(".page-warning").textContent, /cannot start a job/);
+  assert.ok([...document.querySelectorAll("button")].some(button => button.textContent === "Copy investigation prompt"));
+  assert.equal(document.querySelector('button[type="submit"]'), null);
+  await act(() => document.querySelector("form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+  assert.equal(calls.some(call => call.startsWith("POST")), false, "even deliberate form submission is blocked for a draft");
+
 });
 
 test("the New job form says so when the retried job cannot be loaded", { timeout: 30000 }, async context => {
@@ -124,6 +123,6 @@ test("the New job form says so when the retried job cannot be loaded", { timeout
   });
   const { NewJobPage } = await env.server.ssrLoadModule("/src/new-job-page.jsx");
   await env.render(React.createElement(NewJobPage, { retryID: "t_gone", onSignedOut: () => {} }));
-  await eventually(() => assert.match(document.querySelector(".page-warning").textContent, /Could not load job t_gone/));
+  await eventually(() => assert.match(document.querySelector(".page-warning").textContent, /not available from job t_gone/));
   assert.equal(document.querySelector("#new-job-prompt").value, "");
 });

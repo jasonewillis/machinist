@@ -8,6 +8,7 @@ import { State, relativeTime, useNow } from "./display.jsx";
 import { failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, stateLabels } from "./jobs.js";
 import { RiskBadge } from "./risk-badge.jsx";
 import { jobHref } from "./routes.js";
+import { retryHref } from "./retry.js";
 import { Source } from "./source-mark.jsx";
 import { executionDuration, gateDecisionNote, groupExecutions, latestAction, noStepsNote, pipeline, pollEvents, runSpend, spend, spendTitle, stepTime, steps, stitchExecution } from "./step-log.js";
 import { Button } from "@/components/ui/button";
@@ -485,6 +486,9 @@ function AssistedRecovery({ ticketID, recovery, onDone, onSignedOut }) {
       <p>Edit this template or paste a draft from an external AI tool. Machinist does not generate a draft here. Do not include logs or credentials.</p>
       <Button size="sm" disabled={busy || note.trim().length < 10 || !instruction.trim()} onClick={submit}>{busy ? "Starting" : `Retry from ${recovery.step}`}</Button>
     </>}
+    {recovery?.action === "investigate" && <Button asChild variant="outline" size="sm">
+      <a href={retryHref(ticketID)}>Draft investigation job</a>
+    </Button>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }
