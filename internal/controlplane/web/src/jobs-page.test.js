@@ -867,3 +867,32 @@ test("manual evidence preview fails closed and never calls network", { timeout: 
   assert.ok(document.querySelector('[role=alert]'));
   assert.equal(calls,0);
 });
+
+test("checking a linked PR is explicit, uses only read evidence, and expires stale observations", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => { await act(async () => root.unmount()); await server.close(); cleanup(); });
+  const { JobEvidence, currentJobEvidence } = await server.ssrLoadModule("/src/job-evidence.jsx");
+  const ticket = { ...makeTicket(1, { state: "failed" }), pr_number: 31 };
+  const now = Date.now();
+  const good = { status: "observed", next: "open_pr", repository: ticket.repo, valid_until: new Date(now + 10_000),
+    pr: { number: 31, head_sha: "a".repeat(40), base_sha: "b".repeat(40) } };
+  assert.equal(currentJobEvidence(good, ticket, now + 10_000), null);
+  assert.equal(currentJobEvidence({ ...good, repository: "outside/repo" }, ticket, now), null);
+  const calls = [];
+  globalThis.fetch = async (path, options) => {
+    calls.push([path, options.method]);
+    return { ok: true, status: 200, json: async () => calls.length === 1 ? good : { status: "unknown" } };
+  };
+  await act(async () => root.render(React.createElement(JobEvidence, { ticket })));
+  assert.equal(calls.length, 0);
+  const check = document.querySelector(".job-pr-evidence button");
+  await act(async () => check.click());
+  assert.deepEqual(calls, [[`/api/v1/tickets/${ticket.id}/evidence`, "GET"]]);
+  assert.match(document.querySelector('[aria-label="Current GitHub observation"]').textContent, /Owner approval and dependencies are not verified/);
+  await act(async () => check.click());
+  assert.equal(document.querySelector('[aria-label="Current GitHub observation"]'), null);
+  assert.match(document.querySelector(".job-pr-evidence").textContent, /evidence unavailable/);
+});

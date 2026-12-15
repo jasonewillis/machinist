@@ -127,6 +127,9 @@ case "$method $endpoint" in
 "GET repos/"*"/pulls/"*"/reviews"*)
   number=$(printf %%s "$endpoint" | sed -n 's/.*pulls\/\([0-9]*\)\/reviews.*/\1/p')
   show "$dir/reviews-$number" '[[]]';;
+"GET repos/"*"/pulls/"*)
+  number=${endpoint##*/}
+  if [ -f "$dir/pull-evidence-$number" ]; then cat "$dir/pull-evidence-$number"; else echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi;;
 "GET repos/"*"/branches/"*) show "$dir/branch" '{"protected":true}';;
 "GET repos/"*"/commits/"*)
   sha=${endpoint##*/}
@@ -257,6 +260,10 @@ func (g *GitHub) SetMergeSHA(number int, sha string) {
 }
 
 // SetReviews sets a PR's reviews, as GitHub's REST API lists them.
+func (g *GitHub) SetPullEvidence(number int, body map[string]any) {
+	g.write(fmt.Sprintf("pull-evidence-%d", number), body)
+}
+
 func (g *GitHub) SetReviews(number int, reviews ...map[string]any) {
 	g.t.Helper()
 	g.write("reviews-"+strconv.Itoa(number), [][]map[string]any{reviews})

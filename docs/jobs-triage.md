@@ -29,3 +29,21 @@ rerun, and the runner must still verify the saved checkout. The offline
 [approval preview](approval-preview.md) similarly groups supplied evidence
 without approving or merging anything. It is currently a CLI preview, not a
 bulk-merge action in the Jobs screen.
+
+### Check the linked PR now
+
+In the Jobs List, **Check linked PR now** explicitly fetches GitHub's state,
+draft flag and exact head and base revisions for one linked PR. It works
+only for signed-in readers and repositories currently in
+`github.repositories`. It reuses the control plane's existing GitHub
+authentication and is not called by normal list polling. The result lasts
+30 seconds; missing, mismatched or stale data returns unknown. It does not
+update the job, dispatch work, approve or merge anything.
+
+A fresh GitHub PR state is navigation evidence only. The control plane does
+not have authenticated exact-ref evidence for the customer's independent
+review decision, approval, or cross-PR dependency declarations. Existing
+trigger relationships record how a job was started, not what approval or
+issue must clear. This lookup leaves those signals unknown and separate
+from the manual snapshot preview; it does not infer them from comments,
+branch names or successful CI.

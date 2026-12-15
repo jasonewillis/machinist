@@ -1,3 +1,4 @@
+import { JobEvidence } from "./job-evidence.jsx";
 import { EvidencePreview } from "./evidence-preview.jsx";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, CirclePause, Columns3, List, Plus, RefreshCw, Rows3 } from "lucide-react";
@@ -93,7 +94,9 @@ function JobRow({ ticket, running, state, selectable, selected, onToggle, order 
     <td className="job-detail job-preset">{ticket.pipeline || ticket.preset || ticket.agent}</td>
     <td className="job-pr"><PRChip ticket={ticket} /></td>
     <td className="job-risk"><RiskBadge ticket={ticket} /></td>
-    <td><State value={jobState(ticket, running)} />{state === "failed" && <FailedJobNextAction ticket={ticket} />}</td>
+    <td><State value={jobState(ticket, running)} />{state === "failed" && <FailedJobNextAction ticket={ticket} />}
+      {["failed", "needs_you", "waiting_for_ci"].includes(state) && ticket.pr_number > 0 && <JobEvidence key={`${ticket.repo}/${ticket.pr_number}/${ticket.base_branch || ""}`} ticket={ticket} />}
+    </td>
     <td className="job-updated"><time dateTime={ticket.updated_at}>{relativeTime(ticket.updated_at)}</time></td>
   </tr>;
 }

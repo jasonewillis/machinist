@@ -1079,3 +1079,7 @@ a.source:hover span { text-decoration: underline; }
 .jobs-triage-sort { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 0.875rem; }
 
 .job-recovery-hint { display: block; margin-top: 4px; width: fit-content; color: var(--info); font-size: 0.75rem; text-decoration: underline; text-underline-offset: 2px; }
+.job-pr-evidence { margin-top: .25rem; font-size: .8rem; overflow-wrap: anywhere; }
+.job-pr-evidence p { margin: .25rem 0; max-width: 28ch; }
+/* Keep status actions clickable above the job-title row target. */
+.jobs .job-pr-evidence button, .jobs .job-recovery-hint { position: relative; z-index: 1; }
