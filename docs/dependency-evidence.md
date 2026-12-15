@@ -1,9 +1,8 @@
 # Evidence for a dependency preview
 
-The dependency adapter is a library for a future authenticated Jobs view.
-It does not currently load configuration, read GitHub, expose an endpoint,
-schedule jobs, or change approvals. It returns the typed records consumed by
-the [dependency preview](../examples/dependency-preview/README.md).
+The dependency adapter is used by the authenticated, read-only Jobs view.
+The adapter itself has no network, schedule, or approval authority. It returns
+the typed records consumed by the [dependency preview](../examples/dependency-preview/README.md).
 
 ## Trust boundary
 
@@ -95,8 +94,9 @@ github:
 After configuration reload, choose the repository in **Jobs → Check
 configured dependencies** and select **Refresh dependency evidence**.
 Machinist checks up to 12 explicitly declared PRs in that repository with its
-already configured GitHub credential. There is no automatic background poll.
-Results expire within 30 seconds. If an observation is missing, ambiguous, or
+already configured GitHub credential. Optionally select **Refresh while this
+panel is open** to repeat the same read every 25 seconds in a visible tab.
+This is off by default, not saved, and does not run headlessly. Results expire within 30 seconds. If an observation is missing, ambiguous, or
 doesn't match a declared revision, it remains unknown. A PR cleared in this
 display is not authority to approve, retry, or merge anything.
 

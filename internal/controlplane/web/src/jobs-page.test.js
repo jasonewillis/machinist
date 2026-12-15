@@ -925,3 +925,45 @@ test("configured dependency preview queries only its selected repo on explicit r
   assert.equal(document.querySelector('[aria-label="Configured dependency results"]'), null);
   assert.equal(requests.length, 1);
 });
+
+test("opted-in dependency refresh is visible-panel only and remains read-only", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => { await act(async () => root.unmount()); await server.close(); cleanup(); });
+  const { LiveDependencies } = await server.ssrLoadModule("/src/live-dependencies.jsx");
+  const requests = [];
+  const intervals = new Map();
+  let nextID = 1, visible = true;
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visible ? "visible" : "hidden" });
+  window.setInterval = (fn, ms) => {
+    assert.equal(ms, 25_000);
+    const id = nextID++;
+    intervals.set(id, fn);
+    return id;
+  };
+  window.clearInterval = id => intervals.delete(id);
+  globalThis.fetch = async (url, options) => {
+    requests.push([url, options.method]);
+    return {ok: true, status: 200, json: async () => ({status:"declaration_not_configured"})};
+  };
+  await act(async () => root.render(React.createElement(LiveDependencies,{repositories:["owner/repo"]})));
+  const panel = document.querySelector("details");
+  await act(async () => { panel.open = true; panel.dispatchEvent(new window.Event("toggle", {bubbles:true})); });
+  const select = document.querySelector("#dependencies-repo");
+  await act(async () => { select.value = "owner/repo"; select.dispatchEvent(new window.Event("change", {bubbles:true})); });
+  assert.equal(requests.length, 0);
+  await act(async () => document.querySelector('input[type="checkbox"]').click());
+  assert.equal(requests.length, 1);
+  assert.equal(intervals.size, 1);
+  const tick = [...intervals.values()][0];
+  visible = false;
+  await act(async () => tick());
+  assert.equal(requests.length, 1);
+  visible = true;
+  await act(async () => tick());
+  assert.deepEqual(requests, Array(2).fill(["/api/v1/job-dependencies?repo=owner%2Frepo", "GET"]));
+  await act(async () => { panel.open = false; panel.dispatchEvent(new window.Event("toggle", {bubbles:true})); });
+  assert.equal(intervals.size, 0);
+});

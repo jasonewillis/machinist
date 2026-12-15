@@ -37,7 +37,7 @@ func (s *Server) getJobDependencies(w http.ResponseWriter, r *http.Request, _ st
 		return
 	}
 
-	// One fixed-size batch on explicit refresh, not page polling. Any PR
+	// One fixed-size batch per refresh of the dependency panel. Any PR
 	// that cannot be read during this window remains an unknown prerequisite.
 	ctx, cancel := context.WithTimeout(r.Context(), jobEvidenceLookupTimeout)
 	defer cancel()
