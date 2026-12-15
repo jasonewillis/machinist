@@ -810,3 +810,33 @@ test("Triage sorts by displayed status, risk, and newest update without changing
   assert.equal(triage.getAttribute("aria-pressed"), "false");
   assert.deepEqual(ids(), [2, 3, 4, 5].map(id => `Job #${id}`));
 });
+
+test("failed list rows offer read-only routes based on the recorded PR state", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => { await act(async () => root.unmount()); await server.close(); cleanup(); });
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const tickets = [
+    { ...makeTicket(1,{state:"failed"}), pr_number: 4, pr_state:"merged" },
+    { ...makeTicket(2,{state:"failed"}), pr_number: 5, pr_state:"open" },
+    { ...makeTicket(3,{state:"failed"}), pr_number: 6, pr_state:"closed" },
+    makeTicket(4,{state:"failed"}),
+    makeTicket(5,{state:"pr_ready"}),
+  ];
+  await act(async () => root.render(React.createElement(JobsPage,{tickets, runners:[], loaded:true, role:"viewer"})));
+  const links = [...document.querySelectorAll(".job-recovery-hint")];
+  assert.deepEqual(links.map(a=>[a.textContent,a.getAttribute("href")]), [
+    ["Check merged PR","https://github.com/owner/repo/pull/4"],
+    ["Open existing PR","https://github.com/owner/repo/pull/5"],
+    ["Investigate","#/jobs/t_0003"],["Investigate","#/jobs/t_0004"],
+  ]);
+  const hide = [...document.querySelectorAll("button")].find(button => button.textContent === "Hide routed failures");
+  await act(async () => hide.click());
+  assert.equal(document.querySelectorAll("tr[data-state=failed]").length, 2);
+  assert.match(document.querySelector(".jobs-triage-sort").textContent, /2 to investigate · 2 routed/);
+  await act(async () => hide.click());
+  assert.equal(document.querySelectorAll("tr[data-state=failed]").length, 4);
+
+});

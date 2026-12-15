@@ -10,9 +10,10 @@ import { useBulkRerun } from "./use-bulk-rerun.js";
 import { State, relativeTime, useNow } from "./display.jsx";
 import {
   boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, jobState, listPageSize,
-  mergeGateRisk, newestFirst, normalizeRepos, orderSources, paginationOf, quickCounts, quickFilters, quickKeys,
+  mergeGateRisk, newestFirst, prLink, normalizeRepos, orderSources, paginationOf, quickCounts, quickFilters, quickKeys,
   repoFilterLabel, reposOf, runningJobs, toggleQuick, sourceLabel, sortJobs, sortJobsForTriage, sourcesOf, ticketsPath,
 } from "./jobs.js";
+import { classifyJob } from "./job-triage.js";
 import { PRChip } from "./pr-chip.jsx";
 import { RetryAction } from "./retry-job.jsx";
 import { RiskBadge } from "./risk-badge.jsx";
@@ -62,6 +63,24 @@ function remember(key, value) {
   } catch { /* The choice lasts for this visit. */ }
 }
 
+// Last observed PR state is navigation evidence, not permission to act.
+function failedJobRoute(ticket) {
+  const state = typeof ticket.pr_state === "string" ? ticket.pr_state.toUpperCase() : "";
+  const plan = classifyJob({ pr: { state, number: ticket.pr_number } });
+  const linked = prLink(ticket);
+  const label = linked && plan.state === "verify_merged" ? "Check merged PR"
+    : linked && plan.state === "open_pr" ? "Open existing PR" : "Investigate";
+  return { label, linked: label !== "Investigate" ? linked : "" };
+}
+
+function FailedJobNextAction({ ticket }) {
+  const { label, linked } = failedJobRoute(ticket);
+  const toPR = Boolean(linked);
+  return <a className="job-recovery-hint" title={toPR ? "Based on the last observed PR state. Nothing starts automatically." : "Open the read-only recovery plan."}
+    href={toPR ? linked : jobHref(ticket.id)} target={toPR ? "_blank" : undefined}
+    rel={toPR ? "noreferrer" : undefined}>{label}</a>;
+}
+
 function JobRow({ ticket, running, state, selectable, selected, onToggle, order }) {
   return <tr data-state={state === "failed" ? "failed" : undefined} data-selected={selected ? "true" : undefined}>
     {selectable !== undefined && <td className="job-select">
@@ -73,7 +92,7 @@ function JobRow({ ticket, running, state, selectable, selected, onToggle, order 
     <td className="job-detail job-preset">{ticket.pipeline || ticket.preset || ticket.agent}</td>
     <td className="job-pr"><PRChip ticket={ticket} /></td>
     <td className="job-risk"><RiskBadge ticket={ticket} /></td>
-    <td><State value={jobState(ticket, running)} /></td>
+    <td><State value={jobState(ticket, running)} />{state === "failed" && <FailedJobNextAction ticket={ticket} />}</td>
     <td className="job-updated"><time dateTime={ticket.updated_at}>{relativeTime(ticket.updated_at)}</time></td>
   </tr>;
 }
@@ -135,13 +154,17 @@ function BulkBar({ count, failedIds, bulk, onRun }) {
 function JobList({ jobs, running, pagination, onPrev, onNext, bulk }) {
   const showPagination = pagination && (pagination.totalPages > 1 || pagination.hasPrev || pagination.hasNext);
   const [sort, setSort] = useState({ column: "", direction: "asc" });
+  const [hideRouted, setHideRouted] = useState(false);
   const onSort = column => setSort(current => {
     if (current.column !== column) return { column, direction: "asc" };
     if (current.direction === "asc") return { column, direction: "desc" };
     return { column: "", direction: "asc" };
   });
   const triage = sort.column === "triage";
-  const rows = triage ? sortJobsForTriage(jobs, running) : sort.column ? sortJobs(jobs, sort.column, sort.direction) : jobs;
+  const sorted = triage ? sortJobsForTriage(jobs, running) : sort.column ? sortJobs(jobs, sort.column, sort.direction) : jobs;
+  const failed = sorted.filter(ticket => jobState(ticket, running.has(ticket.id)) === "failed");
+  const routed = new Set(failed.filter(ticket => failedJobRoute(ticket).linked).map(ticket => ticket.id));
+  const rows = hideRouted ? sorted.filter(ticket => !routed.has(ticket.id)) : sorted;
   const selectableIds = bulk ? rows.filter(ticket => canSelectJob(ticket, running.has(ticket.id))).map(ticket => ticket.id) : [];
   const allChosen = selectableIds.length > 0 && selectableIds.every(id => bulk.selected.has(id));
   return <>
@@ -151,6 +174,11 @@ function JobList({ jobs, running, pagination, onPrev, onNext, bulk }) {
         Triage
       </Button>
       {triage && <span role="status">Status, then highest risk, then most recently updated{showPagination && " (this page only)"}.</span>}
+      {routed.size > 0 && <>
+        <Button type="button" variant="outline" size="sm" aria-pressed={hideRouted}
+          onClick={() => setHideRouted(value => !value)}>Hide routed failures</Button>
+        <span>{failed.length - routed.size} to investigate · {routed.size} routed{showPagination && " (this page)"}</span>
+      </>}
     </div>
     <div className="list-card"><table className="jobs">
       <thead><tr>
