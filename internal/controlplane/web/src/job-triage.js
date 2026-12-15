@@ -34,3 +34,21 @@ export function triageJobs(jobs) {
   if (!Array.isArray(jobs)) throw new TypeError("Expected an array of verified job snapshots");
   return jobs.map(classifyJob);
 }
+
+// Preview only. Review and hold evidence must be normalized from verified
+// records by the caller. Free-form PR text and green CI do not authorize work.
+export function triageReviewQueue(pr) {
+  const result = state => ({ pr: pr.number, state, executable: false });
+  if (pr.state === "MERGED") return result("verify_merged");
+  if (pr.state !== "OPEN" || pr.draft !== false) return result("inspect_pr");
+  if (pr.ownerHold === true || pr.reviewCapReached === true) return result("owner_decision");
+  if (pr.dependencyBlocked === true) return result("wait_dependency");
+  if (pr.ownerHold !== false || pr.reviewCapReached !== false || pr.dependencyBlocked !== false) {
+    return result("verify_evidence");
+  }
+  if (/^[a-f0-9]{40}$/.test(pr.head ?? "") && pr.review?.head === pr.head && pr.review.result === "NOT READY") {
+    return result("builder_fix");
+  }
+  if (pr.approvedWorkPending === true) return result("builder_follow_up");
+  return result("verify_evidence");
+}
