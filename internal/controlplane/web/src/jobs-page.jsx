@@ -1,3 +1,4 @@
+import { EvidencePreview } from "./evidence-preview.jsx";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, CirclePause, Columns3, List, Plus, RefreshCw, Rows3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -690,6 +691,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
         {canRun && <Button asChild><a href="#/new" title="New job (n)"><Plus className="size-4" aria-hidden="true" />New job</a></Button>}
       </div>
     </header>
+    <EvidencePreview />
     {pageError && <ErrorBanner message={pageError} onRetry={controlled ? onRetry : retryFetch} retrying={retrying} />}
     {coldLoading && <JobsSkeleton view={view} />}
     {isLoaded && !hasAnyJobs && !pageError && <JobsEmpty canRun={canRun} />}

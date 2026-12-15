@@ -840,3 +840,30 @@ test("failed list rows offer read-only routes based on the recorded PR state", {
   assert.equal(document.querySelectorAll("tr[data-state=failed]").length, 4);
 
 });
+
+test("manual evidence preview fails closed and never calls network", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => { await act(async () => root.unmount()); await server.close(); cleanup(); });
+  const { EvidencePreview } = await server.ssrLoadModule("/src/evidence-preview.jsx");
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; throw new Error("unexpected network"); };
+  await act(async () => root.render(React.createElement(EvidencePreview)));
+  const input = document.querySelector("#evidence-snapshot");
+  const set = async value => { await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set.call(input,value);
+    input.dispatchEvent(new window.Event("input", {bubbles:true}));
+  }); };
+  const preview = () => [...document.querySelectorAll("button")].find(b => b.textContent === "Preview only");
+  await set(JSON.stringify({dependencies:[{id:"team/repo#1",type:"job",state:"open",prerequisites:["missing"]}],reviews:[{number:3,state:"OPEN",draft:false,head:"a".repeat(40),checks:"SUCCESS"}]}));
+  await act(async () => preview().click());
+  assert.match(document.querySelector('[aria-label="Manual preview results"]').textContent,/missing \(missing\).*sequence: unknown/s);
+  assert.match(document.querySelector('[aria-label="Manual preview results"]').textContent,/verify evidence/);
+  await set("{broken");
+  assert.equal(document.querySelector('[aria-label="Manual preview results"]'),null);
+  await act(async () => preview().click());
+  assert.ok(document.querySelector('[role=alert]'));
+  assert.equal(calls,0);
+});
