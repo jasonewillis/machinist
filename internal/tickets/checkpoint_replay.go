@@ -65,18 +65,23 @@ func checkPublishRetry(ctx context.Context, q querier, runID, failedStep string,
 // Recovery describes the bounded, operator-assisted checkpoint path.
 type Recovery struct {
 	Eligible bool   `json:"eligible"`
+	Action   string `json:"action"`
 	Reason   string `json:"reason"`
 	RunID    string `json:"run_id,omitempty"`
 	Step     string `json:"step,omitempty"`
+	Status   string `json:"status,omitempty"`
 }
 
 func recoveryDecision(ctx context.Context, q querier, ticket Ticket) (Recovery, error) {
-	hold := func(reason string) (Recovery, error) { return Recovery{Reason: reason}, nil }
+	hold := func(reason string) (Recovery, error) { return Recovery{Action: "hold", Reason: reason}, nil }
 	if ticket.PRNumber != 0 {
-		return hold("A pull request is already linked; review it before taking further action.")
+		return Recovery{Action: "open_pr", Reason: "A pull request is already linked; review it before taking further action."}, nil
 	}
 	if ticket.State != StateFailed {
 		return hold("Recovery is available only for a failed job.")
+	}
+	if ticket.Gate != nil && (ticket.Gate.Decision == GateDecisionDenied || ticket.Gate.Decision == GateDecisionTimedOut) {
+		return hold("The job stopped at an approval gate. Resolve that decision before starting more work.")
 	}
 	var id, status, step, resumed string
 	err := q.QueryRowContext(ctx, `SELECT id,status,COALESCE(failed_step,''),COALESCE(resume_from_step,'') FROM runs WHERE ticket_id=? ORDER BY seq DESC,id DESC LIMIT 1`, ticket.ID).Scan(&id, &status, &step, &resumed)
@@ -86,30 +91,36 @@ func recoveryDecision(ctx context.Context, q querier, ticket Ticket) (Recovery, 
 	if err != nil {
 		return Recovery{}, err
 	}
+	investigate := func(reason string) (Recovery, error) {
+		return Recovery{Action: "investigate", Reason: reason, RunID: id, Step: step, Status: status}, nil
+	}
+	if err := checkPublishRetry(ctx, q, id, step, true); err != nil {
+		if errors.Is(err, ErrWorkflowPublishDenied) || errors.Is(err, ErrStalePublishCheckpoint) {
+			return hold(err.Error())
+		}
+		return Recovery{}, err
+	}
 	cp, err := loadRunCheckpoint(ctx, q, id)
 	if errors.Is(err, ErrNotFound) {
-		return hold("No saved checkpoint is available; review the job before revising it.")
+		return investigate("No saved checkpoint is available; review the job before revising it.")
 	}
 	if err != nil {
 		return Recovery{}, err
 	}
-	if step == "" || step == "checkout" || cp.FailedStep != step || cp.HeadSHA == "" || cp.BaseSHA == "" || cp.BaseRef == "" || (cp.HeadSHA == cp.BaseSHA && len(cp.Patch) == 0) {
-		return hold("The checkpoint has no recoverable changes or is incomplete; review and revise the job.")
+	if step == "" || step == "checkout" || cp.FailedStep != step || cp.HeadSHA == "" || cp.BaseSHA == "" || cp.BaseRef == "" || (cp.HeadSHA == cp.BaseSHA && len(cp.Patch) == 0 && len(cp.Worktree) == 0) {
+		return investigate("The checkpoint has no recoverable changes or is incomplete; review and revise the job.")
 	}
 	var previous int
 	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE ticket_id=? AND resume_from_step=?`, ticket.ID, step).Scan(&previous); err != nil {
 		return Recovery{}, err
 	}
 	if resumed == step || previous > 0 {
-		return hold("This step has already been resumed and failed; review the failure before further action.")
-	}
-	if err := checkPublishRetry(ctx, q, id, step, true); err != nil {
-		return hold(err.Error())
+		return investigate("This step has already been resumed and failed; review the failure before further action.")
 	}
 	if status != RunTimedOut {
-		return hold("The failure is not a trusted timeout; investigate it before retrying.")
+		return investigate("The failure is not a trusted timeout; investigate it before retrying.")
 	}
-	return Recovery{Eligible: true, Reason: "The saved step timed out. Describe what changed before retrying; checkout will stop if the saved refs cannot be verified.", RunID: id, Step: step}, nil
+	return Recovery{Action: "resume", Eligible: true, Reason: "The saved step timed out. Describe what changed before retrying; checkout will stop if the saved refs cannot be verified.", RunID: id, Step: step, Status: status}, nil
 }
 
 func (s *Store) Recovery(ctx context.Context, ticketID string) (Recovery, error) {

@@ -1,73 +1,35 @@
-import { failureReason, jobState } from "./jobs.js";
-
-// A new job cannot fix a push that GitHub refused because the App lacks a
-// permission. The Go code says "GitHub rejected the push: " (internal/ship/push.go,
-// PushRejectedError) and then what git printed, which for a missing permission
-// is GitHub's own refusal text (see internal/ship/push_test.go).
-const pushRejected = "GitHub rejected the push";
-const appPermissionRefusals = [
-  /refusing to allow a GitHub App/i,
-  /without `?workflows`? permission/i,
-  /resource not accessible by integration/i,
-];
-
-export const unfixableMessage = "A new job would fail the same way: the GitHub App lacks permission to push this change. Fix the App permissions first.";
-
-// unfixableFailure is the tooltip that says why a new job cannot help, or ""
-// when the failure is one a new job might get past.
-export function unfixableFailure(reason = "") {
-  const text = String(reason ?? "");
-  if (!text.includes(pushRejected)) return "";
-  return appPermissionRefusals.some(pattern => pattern.test(text)) ? unfixableMessage : "";
-}
+import { jobState } from "./jobs.js";
 
 export function retryHref(id) {
   return `#/new?retry=${encodeURIComponent(id)}`;
 }
 
-// failedStep is the step the latest failed run stopped on.
-export function failedStep(runs = []) {
-  const latest = runs[runs.length - 1];
-  if (!latest) return "";
-  const stages = latest.stages || [];
-  return latest.failed_step || stages.find(stage => stage.state === "failed" || stage.state === "timed_out")?.name || "";
+// Only bounded identifiers, not the original request, model output or logs,
+// enter an investigation draft. Step names outside the safe alphabet are omitted.
+function recoveryLabel(value, fallback) {
+  return typeof value === "string" && /^[a-zA-Z0-9_./-]{1,140}$/.test(value) ? value : fallback;
 }
-
-// retryBlock is the marked note appended to the prompt of a retried job.
-export function retryBlock({ id, step = "" }) {
-  const lines = ["---", `Previous attempt failed (job ${id})`];
-  if (step) lines.push(`Failed step: ${step}`);
-  lines.push("---");
-  return lines.join("\n");
-}
-
-export function retryPrompt(original = "", block = "") {
-  const base = String(original ?? "").trimEnd();
-  return base ? `${base}\n\n${block}` : block;
-}
-
-// retryPrefill maps GET /api/v1/tickets/<id> to the New job form. A repository
-// or pipeline the form no longer offers is left out, so the form keeps its own
-// default instead of holding a value it cannot show.
-export function retryPrefill(detail, { repositories = [], pipelines = [] } = {}) {
+export function retryPrefill(detail, { repositories = [] } = {}) {
   const ticket = detail?.ticket;
   if (!ticket?.id) return null;
-  const entries = detail.entries || [];
-  const original = entries.find(entry => entry.kind === "request")?.body || "";
-  const failed = jobState(ticket, false) === "failed";
-  const prompt = failed
-    ? retryPrompt(original, retryBlock({ id: ticket.id, step: failedStep(detail.runs) }))
-    : original;
-  const pipeline = ticket.pipeline || ticket.preset || ticket.agent || "";
+  const recovery = detail.recovery;
+  if (jobState(ticket, false) !== "failed" || recovery?.action !== "investigate" || ticket.pr_number) {
+    return { id: ticket.id, blocked: true };
+  }
+  const repo = repositories.includes(ticket.repo) ? ticket.repo : "";
+  if (!repo) return { id: ticket.id, blocked: true };
+  const job = recoveryLabel(ticket.id, "unknown job");
+  const run = recoveryLabel(recovery.run_id, "unknown run");
+  const step = recoveryLabel(recovery.step, "unknown step");
+  const status = recoveryLabel(recovery.status, "unknown status");
   return {
-    id: ticket.id,
-    repo: repositories.includes(ticket.repo) ? ticket.repo : "",
-    baseBranch: ticket.base_branch || "",
-    pipeline: pipelines.some(item => item.name === pipeline) ? pipeline : "",
-    harness: ticket.harness || "",
-    model: ticket.model || "",
-    vars: ticket.vars || {},
-    prompt,
-    unfixable: failed ? unfixableFailure(failureReason(entries)) : "",
+    id: ticket.id, repo, investigation: true,
+    prompt: [
+      `Investigate failed job ${job} in ${recoveryLabel(repo, "the selected repository")} before proposing a retry.`,
+      `Recorded evidence: run ${run}; stopped at ${step}; run status ${status}. The root cause is not verified.`,
+      "Read the original job's evidence and the earliest relevant checkpoint. Compare its base and head against current refs; check for an existing PR or a policy, permission or approval hold. Preserve any usable work. Do not replay unverified work.",
+      "Return the smallest next action, the evidence that supports it, and the test that would show it worked. If the evidence is insufficient, stop with notes. For ambiguous or repeated failures, flag whether an independent second opinion is warranted.",
+      "Investigation only: do not edit, publish, merge, deploy, use paid calls or restart the previous job.",
+    ].join("\n\n"),
   };
 }
