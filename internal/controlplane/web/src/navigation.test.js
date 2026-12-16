@@ -122,8 +122,8 @@ test("sign in, find a job, then read what its steps printed", { timeout: 30000 }
   await act(async () => document.querySelector('.step[data-state="succeeded"] .step-row').click());
   await act(async () => document.querySelector('.pipeline li[data-state="succeeded"] .pipeline-node').click());
   await eventually(() => assert.ok([...document.querySelectorAll(".step-output")].some(pane => /Cloning into/.test(pane.textContent))));
-  await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent === "Run again").click());
-  await eventually(() => assert.equal(reruns, 1));
+  assert.ok(![...document.querySelectorAll("button")].some(button => button.textContent === "Run again"));
+  assert.equal(reruns, 0, "linked PR is not eligible for a generic rerun");
 
   await act(async () => { window.location.hash = "#/dashboard"; });
   await eventually(() => assert.equal(document.querySelector(".stat-tile:nth-child(2) .stat-value")?.textContent, "2h 0m"));

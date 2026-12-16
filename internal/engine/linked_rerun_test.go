@@ -44,3 +44,32 @@ func TestLinkedRerunDispatchStopsBeforeRunnerToken(t *testing.T) {
 		t.Fatalf("canonical watcher did not reconcile: %+v", got)
 	}
 }
+
+func TestLegacyRerunOnOpenPRIsNotAContinuation(t *testing.T) {
+	for _, reply := range []bool{false, true} {
+		name := "ordinary legacy rerun"
+		if reply {
+			name = "explicit same PR reply"
+		}
+		t.Run(name, func(t *testing.T) {
+			e, _, ticket := jobWithOpenPR(t)
+			var err error
+			if reply {
+				_, err = e.Store.Reply(t.Context(), ticket.ID, "alice", []tickets.Comment{{Body: "Review requested a controlled follow-up on this PR."}})
+			} else {
+				_, err = e.Store.Rerun(t.Context(), ticket.ID, "alice")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := e.Tick(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			e.VerifyLinkedPR = func(context.Context, tickets.Ticket) error { return nil }
+			req, err := e.Assign(t.Context(), "older-runner", []string{"steps"}, nil, false)
+			if err != nil || (req != nil) != reply {
+				t.Fatalf("request=%+v err=%v", req, err)
+			}
+		})
+	}
+}

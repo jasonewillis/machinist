@@ -60,9 +60,10 @@ and review the exact candidate before requesting production approval.
 
 A full, ordinary rerun cannot replace a linked open or merged PR. UI,
 legacy HTTP and MCP reruns use the same bounded read and a ticket
-generation check under the existing store transaction. A matching open
-PR can still be used for expressly requested checkpoint recovery; all
-existing recovery and hold checks continue to apply. Unknown, closed,
+generation check under the existing store transaction. The current linked-job recovery flow routes to the PR rather than
+resuming a checkpoint. Explicit same-PR continuations such as an
+authorized reply or reviewed gate resume remain distinct from a rerun;
+all existing recovery and hold checks continue to apply. Unknown, closed,
 repo/branch-mismatched or unreachable links are not permission to start.
 Unlinked new jobs do not make this lookup. A clearly new scope is not a
 generic rerun.

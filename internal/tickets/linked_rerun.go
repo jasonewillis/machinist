@@ -2,6 +2,7 @@ package tickets
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 )
 
@@ -31,6 +32,34 @@ func sameRerunObservation(a, b Ticket) bool {
 		a.UpdatedAt.Equal(b.UpdatedAt) && sameTime(a.PRStateAt, b.PRStateAt)
 }
 
+// LinkedDispatchIntent permits a previously authorized continuation, not an
+// ordinary rerun queued by an older client. Scope the decision to the claim.
+func (s *Store) LinkedDispatchIntent(ctx context.Context, claim *Claim) error {
+	ticket, run := claim.Ticket, claim.Run
+	if ticket.StewardRetries > 0 || (ticket.Gate != nil && ticket.Gate.Decision == GateDecisionApproved) {
+		return nil
+	}
+	if run.CheckpointRunID != "" {
+		instruction, err := s.RecoveryInstruction(ctx, ticket.ID, run.CheckpointRunID)
+		if err != nil {
+			return err
+		}
+		if instruction != "" {
+			return nil
+		}
+	}
+	var touch string
+	err := s.q().QueryRowContext(ctx, `SELECT kind FROM human_touches WHERE ticket_id=? AND at<=(SELECT queued_at FROM runs WHERE id=?) ORDER BY at DESC, CASE WHEN kind=? THEN 0 ELSE 1 END DESC LIMIT 1`,
+		ticket.ID, run.ID, TouchReply).Scan(&touch)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if touch == TouchReply {
+		return nil
+	}
+	return ErrExistingPR
+}
+
 // HoldLinkedDispatch withdraws a claimed attempt before any runner payload was
 // sent. Keep the linked PR and saved work so the normal reconciliation loop
 // can record delivery. Do not synthesize a worker failure, merge, or trigger.
@@ -49,14 +78,18 @@ func (s *Store) HoldLinkedDispatch(ctx context.Context, claim *Claim, reason str
 			return ErrRunNotActive
 		}
 		now := s.now()
+		sameGeneration := ticket.State == StateWorking && sameRerunObservation(ticket, claim.Ticket)
 		if _, err := tx.ExecContext(ctx, `UPDATE runs SET status=?,ended_at=? WHERE id=?`, RunCancelled, stamp(now), run.ID); err != nil {
 			return err
 		}
-		if run.CancelRequested || ticket.State != StateWorking || !sameRerunObservation(ticket, claim.Ticket) {
+		if run.CancelRequested {
 			return nil
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE ticket_entries SET consumed_by_run=NULL WHERE ticket_id=? AND consumed_by_run=?`, ticket.ID, run.ID); err != nil {
 			return err
+		}
+		if !sameGeneration {
+			return insertEntry(ctx, tx, ticket.ID, EntryMessage, authorMachinist, "A stale runner claim was withdrawn before dispatch; the newer job state was left intact.", nil, now)
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE tickets SET state=?,shipping=NULL,resume_from_step='',resume_checkpoint_run='',remaining_timeout_ms=NULL,updated_at=? WHERE id=?`,
 			StatePRReady, stamp(now), ticket.ID); err != nil {

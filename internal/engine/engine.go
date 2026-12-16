@@ -508,8 +508,15 @@ func (e *Engine) AssignWithRecoveryRefs(ctx context.Context, runnerName string, 
 	cfg := e.takeConfigForTicket(claim.Ticket.ID, claim.QueuedUpdatedAt)
 	// Recheck linked work before an old or current runner receives a token or
 	// can invoke a provider. A job may have merged while it was queued.
-	if claim.Run.Kind == tickets.RunKindAgent && e.VerifyLinkedPR != nil {
-		if err := tickets.VerifyLinkedRerun(ctx, claim.Ticket, e.VerifyLinkedPR); err != nil {
+	if claim.Run.Kind == tickets.RunKindAgent && claim.Ticket.PRNumber > 0 && e.VerifyLinkedPR != nil {
+		err := tickets.VerifyLinkedRerun(ctx, claim.Ticket, e.VerifyLinkedPR)
+		if err == nil {
+			err = e.Store.LinkedDispatchIntent(ctx, claim)
+			if err != nil && !errors.Is(err, tickets.ErrExistingPR) {
+				err = tickets.ErrLinkedPRUnverified
+			}
+		}
+		if err != nil {
 			holdCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			return nil, e.Store.HoldLinkedDispatch(holdCtx, claim, err.Error())
