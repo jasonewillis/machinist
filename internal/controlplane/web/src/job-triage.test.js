@@ -35,3 +35,34 @@ test("review queue only routes a current blocker after policy holds are ruled ou
   assert.equal(triageReviewQueue({ ...pr, checks: "SUCCESS" }).state, "verify_evidence");
   assert.equal(triageReviewQueue({ ...pr, approvedWorkPending: true }).state, "builder_follow_up");
 });
+
+test("exceptions preview fails closed across head, base, checks, holds, and conflict evidence", async () => {
+  const { triageReviewQueue, reviewBucket } = await import("./job-triage.js");
+  const head = "a".repeat(40), base = "b".repeat(40);
+  const row = {
+    number: 1, state: "OPEN", draft: false, head, base, lowRisk: true,
+    ownerHold: false, reviewCapReached: false, dependencyBlocked: false,
+    conflicting: false, policyAllowsAutoMerge: true, review: { head, result: "READY" },
+    requiredChecks: { head, base, result: "PASS", allRan: true },
+  };
+  const results = [
+    [row, "merge_candidate", "factory"],
+    [{ ...row, ownerHold: true, conflicting: true }, "owner_decision", "decision"],
+    [{ ...row, dependencyBlocked: true, conflicting: true }, "wait_dependency", "waiting"],
+    [{ ...row, conflicting: true }, "builder_conflict", "factory"],
+    [{ ...row, conflicting: undefined }, "verify_evidence", "unverified"],
+    [{ ...row, base: "c".repeat(40) }, "verify_evidence", "unverified"],
+    [{ ...row, review: { head: "d".repeat(40), result: "READY" } }, "verify_evidence", "unverified"],
+    [{ ...row, requiredChecks: { ...row.requiredChecks, allRan: false } }, "verify_evidence", "unverified"],
+    [{ ...row, requiredChecks: { ...row.requiredChecks, result: "SKIPPED" } }, "verify_evidence", "unverified"],
+    [{ ...row, lowRisk: undefined }, "verify_evidence", "unverified"],
+    [{ ...row, policyAllowsAutoMerge: false }, "verify_evidence", "unverified"],
+    [{ ...row, state: "MERGED" }, "verify_merged", "waiting"],
+  ];
+  for (const [input, state, bucket] of results) {
+    const result = triageReviewQueue(input);
+    assert.equal(result.state, state);
+    assert.equal(reviewBucket(result.state), bucket);
+    assert.equal(result.executable, false);
+  }
+});

@@ -46,9 +46,41 @@ export function triageReviewQueue(pr) {
   if (pr.ownerHold !== false || pr.reviewCapReached !== false || pr.dependencyBlocked !== false) {
     return result("verify_evidence");
   }
-  if (/^[a-f0-9]{40}$/.test(pr.head ?? "") && pr.review?.head === pr.head && pr.review.result === "NOT READY") {
+  if (pr.conflicting === true) return result("builder_conflict");
+  const headMatches = /^[a-f0-9]{40}$/.test(pr.head ?? "") && pr.review?.head === pr.head;
+  if (headMatches && pr.review.result === "NOT READY") {
     return result("builder_fix");
   }
   if (pr.approvedWorkPending === true) return result("builder_follow_up");
+  // A candidate is only a suggestion in a supplied snapshot. Require the
+  // approved commit and passing checks for the same head/base observation.
+  const checks = pr.requiredChecks;
+  if (pr.conflicting === false && pr.lowRisk === true && pr.policyAllowsAutoMerge === true &&
+      headMatches && pr.review.result === "READY" && /^[a-f0-9]{40}$/.test(pr.base ?? "") &&
+      checks?.head === pr.head && checks?.base === pr.base && checks.result === "PASS" &&
+      checks.allRan === true) return result("merge_candidate");
   return result("verify_evidence");
+}
+
+
+// Exceptions are not a second queue. Partition the same preview rows once,
+// keeping unresolved evidence separate from an actual owner decision.
+export const reviewBuckets = [
+  { key: "decision", label: "Needs your decision" },
+  { key: "factory", label: "Factory can handle next" },
+  { key: "waiting", label: "Waiting or already shipped" },
+  { key: "unverified", label: "Evidence to verify" },
+];
+
+export function reviewBucket(state) {
+  switch (state) {
+    case "owner_decision": return "decision";
+    case "builder_conflict":
+    case "builder_fix":
+    case "builder_follow_up":
+    case "merge_candidate": return "factory";
+    case "wait_dependency":
+    case "verify_merged": return "waiting";
+    default: return "unverified";
+  }
 }

@@ -912,7 +912,20 @@ test("manual evidence preview fails closed and never calls network", { timeout: 
   await set(JSON.stringify({dependencies:[{id:"team/repo#1",type:"job",state:"open",prerequisites:["missing"]}],reviews:[{number:3,state:"OPEN",draft:false,head:"a".repeat(40),checks:"SUCCESS"}]}));
   await act(async () => preview().click());
   assert.match(document.querySelector('[aria-label="Manual preview results"]').textContent,/missing \(unknown, missing\).*sequence: unknown/s);
-  assert.match(document.querySelector('[aria-label="Manual preview results"]').textContent,/verify evidence/);
+  assert.match(document.querySelector('[aria-label="Manual preview results"]').textContent,/Verify evidence/);
+  const bucket = name => document.querySelector(`[aria-label="${name}"]`);
+  assert.match(bucket("Evidence to verify").textContent, /Evidence to verify \(1\).*PR #3/);
+  await set(JSON.stringify({ dependencies: [], reviews: [
+    { number: 1, state: "OPEN", draft: false, ownerHold: true },
+    { number: 2, state: "OPEN", draft: false, ownerHold: false, reviewCapReached: false, dependencyBlocked: false, conflicting: true },
+    { number: 3, state: "OPEN", draft: false, dependencyBlocked: true },
+    { number: 4, state: "OPEN", draft: false },
+  ] }));
+  await act(async () => preview().click());
+  assert.match(bucket("Needs your decision").textContent, /PR #1/);
+  assert.match(bucket("Factory can handle next").textContent, /PR #2.*Resolve the conflict/);
+  assert.match(bucket("Waiting or already shipped").textContent, /PR #3/);
+  assert.match(bucket("Evidence to verify").textContent, /PR #4/);
   await set("{broken");
   assert.equal(document.querySelector('[aria-label="Manual preview results"]'),null);
   await act(async () => preview().click());

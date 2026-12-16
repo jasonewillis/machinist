@@ -27,6 +27,16 @@ freshness, and must distinguish owner decisions, CI, and PR dependencies.
 Unverified input never turns a hold into approval. Rechecking downstream
 work refreshes readiness only, not jobs or merges.
 
+## Exceptions preview
+
+Keep every review visible and group by its next actor: explicit decisions,
+factory follow-up, waiting/already shipped, or evidence to verify. An owner hold
+or review cap takes priority; a dependency must clear before the builder acts.
+Do not assign unknown evidence to the owner simply because it is missing.
+A routine merge candidate appears only in the read-only preview after policy,
+risk, exact-head review, exact-head-and-base checks that actually ran, and
+conflict/hold evidence all agree. No scheduling, approving or merging occurs.
+
 ## Batch boundary
 
 Approving a displayed batch is not authority for another PR, ref, or
