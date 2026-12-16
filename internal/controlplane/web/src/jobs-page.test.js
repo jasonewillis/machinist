@@ -920,10 +920,15 @@ test("manual evidence preview fails closed and never calls network", { timeout: 
     { number: 2, state: "OPEN", draft: false, ownerHold: false, reviewCapReached: false, dependencyBlocked: false, conflicting: true },
     { number: 3, state: "OPEN", draft: false, dependencyBlocked: true },
     { number: 4, state: "OPEN", draft: false },
+    { number: 5, state: "OPEN", draft: false, ownerHold: false, reviewCapReached: false,
+      dependencyBlocked: false, conflicting: false, lowRisk: true, policyAllowsAutoMerge: true,
+      head: "a".repeat(40), base: "b".repeat(40), review: { head: "a".repeat(40), result: "READY" },
+      requiredChecks: { head: "a".repeat(40), base: "b".repeat(40), result: "PASS", allRan: true } },
   ] }));
   await act(async () => preview().click());
   assert.match(bucket("Needs your decision").textContent, /PR #1/);
   assert.match(bucket("Factory can handle next").textContent, /PR #2.*Resolve the conflict/);
+  assert.match(bucket("Factory can handle next").textContent, /PR #5.*matching READY and passing required checks supplied, not verified live/);
   assert.match(bucket("Waiting or already shipped").textContent, /PR #3/);
   assert.match(bucket("Evidence to verify").textContent, /PR #4/);
   await set("{broken");

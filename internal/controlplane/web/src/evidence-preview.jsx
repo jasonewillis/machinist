@@ -18,7 +18,10 @@ export function EvidencePreview() {
           new Set(data.reviews.map(pr => pr.number)).size !== data.reviews.length)
         throw new Error("Provide dependencies and reviews arrays with distinct, valid PR numbers.");
       const graph = dependencyPreview(data.dependencies);
-      setResult({ graph, reviews: data.reviews.map(pr => ({ ...triageReviewQueue(pr), evidence: describeEvidence(pr) })) });
+      setResult({ graph, reviews: data.reviews.map(pr => {
+        const route = triageReviewQueue(pr);
+        return { ...route, evidence: describeEvidence(pr, route.state) };
+      }) });
     } catch (err) { setError(err.message); }
   }
   return <details className="panel">
@@ -63,8 +66,9 @@ export function DependencyResults({ graph }) {
   </>;
 }
 
-function describeEvidence(row) {
+function describeEvidence(row, state) {
   const head = /^[a-f0-9]{40}$/.test(row.head || "") ? row.head.slice(0, 8) : "unknown head";
+  if (state === "merge_candidate") return `head ${head}, base ${row.base.slice(0, 8)}; matching READY and passing required checks supplied, not verified live`;
   return `${head}; ${row.review?.head === row.head && row.review?.result === "NOT READY" ? "matching not-ready verdict supplied" : "review evidence unverified"}`;
 }
 
