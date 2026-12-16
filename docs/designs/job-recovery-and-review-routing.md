@@ -55,3 +55,22 @@ checks, and an older runner must not be assigned a checked recovery
 it cannot enforce. Test current and older clients against the same
 server with SQLite and PostgreSQL where applicable. Run the full suite
 and review the exact candidate before requesting production approval.
+
+## First guard: linked rerun admission and dispatch
+
+A full, ordinary rerun cannot replace a linked open or merged PR. UI,
+legacy HTTP and MCP reruns use the same bounded read and a ticket
+generation check under the existing store transaction. A matching open
+PR can still be used for expressly requested checkpoint recovery; all
+existing recovery and hold checks continue to apply. Unknown, closed,
+repo/branch-mismatched or unreachable links are not permission to start.
+Unlinked new jobs do not make this lookup. A clearly new scope is not a
+generic rerun.
+
+For any claimed agent run with a linked PR, the control plane rechecks
+before handing work or credentials to the runner, including older runner
+clients. A refusal withdraws only that claim, preserves prior work and
+delivery state, and lets the existing PR observer record the merge; it
+does not attempt to merge or synthesize a worker failure. GitHub remains
+the authority for the follow-up write, and the claim check is not a
+remote lock or a new approval mechanism.

@@ -15,6 +15,9 @@ type PullEvidence struct {
 	HeadSHA       string `json:"head_sha"`
 	BaseSHA       string `json:"base_sha"`
 	BaseRef       string `json:"base_ref"`
+	DefaultBranch string `json:"-"`
+	HeadRef       string `json:"-"`
+	HeadRepo      string `json:"-"`
 	MergeConflict bool   `json:"merge_conflict,omitempty"`
 }
 
@@ -39,12 +42,18 @@ func (c *Client) ReadPullEvidence(ctx context.Context, repository string, number
 		Merged         *bool
 		Mergeable      *bool
 		MergeableState string `json:"mergeable_state"`
-		Head           struct{ SHA string }
-		Base           struct {
+		Head           struct {
+			SHA, Ref string
+			Repo     struct {
+				FullName string `json:"full_name"`
+			}
+		}
+		Base struct {
 			SHA  string
 			Ref  string
 			Repo struct {
-				FullName string `json:"full_name"`
+				FullName      string `json:"full_name"`
+				DefaultBranch string `json:"default_branch"`
 			}
 		}
 	}
@@ -69,6 +78,6 @@ func (c *Client) ReadPullEvidence(ctx context.Context, repository string, number
 		return PullEvidence{}, &Error{Kind: ErrorMalformed, Operation: operation, Detail: "ambiguous pull request state"}
 	}
 	return PullEvidence{Number: number, State: state, Draft: *pr.Draft,
-		HeadSHA: strings.ToLower(pr.Head.SHA), BaseSHA: strings.ToLower(pr.Base.SHA), BaseRef: pr.Base.Ref,
+		HeadSHA: strings.ToLower(pr.Head.SHA), BaseSHA: strings.ToLower(pr.Base.SHA), BaseRef: pr.Base.Ref, DefaultBranch: pr.Base.Repo.DefaultBranch, HeadRef: pr.Head.Ref, HeadRepo: pr.Head.Repo.FullName,
 		MergeConflict: state == StateOpen && pr.Mergeable != nil && !*pr.Mergeable && pr.MergeableState == "dirty"}, nil
 }

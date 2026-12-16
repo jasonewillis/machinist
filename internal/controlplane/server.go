@@ -271,6 +271,7 @@ func New(machinistConfig config.Config, store *tickets.Store, loaded *factory.Fa
 		oauthHTTPClient:     &http.Client{Timeout: 10 * time.Second},
 		githubSem:           make(chan struct{}, maxConcurrentGitHubLookups),
 	}
+	ticketEngine.VerifyLinkedPR = server.verifyLinkedPR
 	if app != nil {
 		server.app = app
 	}

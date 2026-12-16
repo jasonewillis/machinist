@@ -305,7 +305,7 @@ function JobCard({ ticket, state, showState, progress, now, select, canRetry = f
       <PRChip ticket={ticket} />
       <RiskBadge ticket={ticket} />
     </div>}
-    {["needs_you", "waiting", "waiting_for_ci"].includes(state) && <div className="board-card-next" aria-label="Next step">
+    {["failed", "needs_you", "waiting", "waiting_for_ci"].includes(state) && <div className="board-card-next" aria-label="Next step">
       <strong>Next step</strong>
       <JobNextStep ticket={ticket} state={state} />
     </div>}

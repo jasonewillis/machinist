@@ -891,6 +891,13 @@ test("failed list rows offer read-only routes based on the recorded PR state", {
     ["Check merged PR", "Investigate", "Investigate", "Open existing PR", "Review job"]);
   assert.equal(document.querySelectorAll("tr[data-state=failed]").length, 4);
 
+  const boardButton = [...document.querySelectorAll(".range button")].find(button => button.textContent.includes("Board"));
+  await act(async () => boardButton.click());
+  const failedCards = [...document.querySelectorAll(".board-card[data-state=failed]")];
+  assert.equal(failedCards.length, 4);
+  assert.deepEqual(failedCards.map(card => card.querySelector(".board-card-next .job-recovery-hint").textContent),
+    ["Check merged PR", "Open existing PR", "Investigate", "Investigate"]);
+
 });
 
 test("manual evidence preview fails closed and never calls network", { timeout: 30000 }, async context => {

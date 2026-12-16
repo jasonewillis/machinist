@@ -99,6 +99,7 @@ type Options struct {
 	// conflict. Zero disables automatic steward retries.
 	StewardRetries int
 	FindPR         PRFinder
+	VerifyLinkedPR tickets.LinkedPRVerifier
 	// PullRequests reaches one pull request on GitHub, to wait for its checks
 	// and merge it. Without it, a pull request a run hands over stays open.
 	PullRequests PullRequests
@@ -505,6 +506,15 @@ func (e *Engine) AssignWithRecoveryRefs(ctx context.Context, runnerName string, 
 		return e.assignScorer(ctx, runnerName, harnesses, probed, current)
 	}
 	cfg := e.takeConfigForTicket(claim.Ticket.ID, claim.QueuedUpdatedAt)
+	// Recheck linked work before an old or current runner receives a token or
+	// can invoke a provider. A job may have merged while it was queued.
+	if claim.Run.Kind == tickets.RunKindAgent && e.VerifyLinkedPR != nil {
+		if err := tickets.VerifyLinkedRerun(ctx, claim.Ticket, e.VerifyLinkedPR); err != nil {
+			holdCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			return nil, e.Store.HoldLinkedDispatch(holdCtx, claim, err.Error())
+		}
+	}
 	preset, ok := cfg.factory.Preset(claim.Ticket.Agent)
 	if !ok {
 		message := missingPresetMessage(claim.Ticket.Agent)

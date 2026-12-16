@@ -521,9 +521,9 @@ func TestFailedRerunAfterMergedPRDoesNotReattachHistoricalPR(t *testing.T) {
 		t.Fatalf("after merge: %+v", got)
 	}
 
-	// Rerun the job after PR #42 merged; the rerun fails without opening a new PR.
+	// Explicitly start new scope after merge; the follow-up fails without opening a new PR.
 	// FindPR still falls back to historical merged PR #42 on the reused branch.
-	if _, err := e.Store.Rerun(t.Context(), ticket.ID, "alice"); err != nil {
+	if _, err := e.Store.Reply(t.Context(), ticket.ID, "alice", []tickets.Comment{{Body: "New follow-up scope"}}); err != nil {
 		t.Fatal(err)
 	}
 	var reviewCalls int
@@ -643,7 +643,7 @@ func TestRerunAfterEndedPRHandlesNewPRAndMultipleReruns(t *testing.T) {
 		github.pr = PR{Number: 42, Merged: true, ChangedAt: time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)}
 		checkPRs(t, e)
 
-		if _, err := e.Store.Rerun(t.Context(), ticket.ID, "alice"); err != nil {
+		if _, err := e.Store.Reply(t.Context(), ticket.ID, "alice", []tickets.Comment{{Body: "New follow-up scope"}}); err != nil {
 			t.Fatal(err)
 		}
 		github.pr = PR{Number: 43}
@@ -665,7 +665,7 @@ func TestRerunAfterEndedPRHandlesNewPRAndMultipleReruns(t *testing.T) {
 		github.pr = PR{Number: 42, Merged: true, ChangedAt: firstMerged}
 		checkPRs(t, e)
 
-		if _, err := e.Store.Rerun(t.Context(), ticket.ID, "alice"); err != nil {
+		if _, err := e.Store.Reply(t.Context(), ticket.ID, "alice", []tickets.Comment{{Body: "New follow-up scope"}}); err != nil {
 			t.Fatal(err)
 		}
 		secondMerged := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
@@ -693,7 +693,7 @@ func TestRerunAfterEndedPRHandlesNewPRAndMultipleReruns(t *testing.T) {
 		github.pr = PR{Number: 42, Merged: true, ChangedAt: time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)}
 		checkPRs(t, e)
 
-		if _, err := e.Store.Rerun(t.Context(), ticket.ID, "alice"); err != nil {
+		if _, err := e.Store.Reply(t.Context(), ticket.ID, "alice", []tickets.Comment{{Body: "New follow-up scope"}}); err != nil {
 			t.Fatal(err)
 		}
 		github.pr = PR{Number: 43}
@@ -719,8 +719,8 @@ func TestRerunAfterEndedPRHandlesNewPRAndMultipleReruns(t *testing.T) {
 		github.pr = PR{Number: 42, Merged: true, ChangedAt: time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)}
 		checkPRs(t, e)
 
-		// First rerun finishes with no change and no new PR.
-		if _, err := e.Store.Rerun(t.Context(), ticket.ID, "alice"); err != nil {
+		// The explicit follow-up finishes with no change and no new PR.
+		if _, err := e.Store.Reply(t.Context(), ticket.ID, "alice", []tickets.Comment{{Body: "New follow-up scope"}}); err != nil {
 			t.Fatal(err)
 		}
 		req := assignRun(t, e)

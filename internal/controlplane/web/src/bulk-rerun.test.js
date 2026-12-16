@@ -51,6 +51,8 @@ test("being signed out stops the whole batch", async () => {
 test("running, queued and waiting jobs cannot be selected", () => {
   assert.equal(canSelectJob({ state: "failed" }), false);
   assert.equal(canSelectJob({ state: "done" }), true);
+  assert.equal(canSelectJob({ state: "pr_ready", pr_number: 42, pr_state: "open" }), false);
+  assert.equal(canSelectJob({ state: "done", pr_number: 42, pr_state: "merged" }), false);
   assert.equal(canSelectJob({ state: "working" }, true), false);
   assert.equal(canSelectJob({ state: "working" }, false), false);
   assert.equal(canSelectJob({ state: "waiting" }), false);

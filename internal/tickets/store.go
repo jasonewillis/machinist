@@ -1953,8 +1953,8 @@ var ErrStillWorking = errors.New("the job is still running")
 // Failed jobs and held gates cannot restart this way. A cancelled run that
 // has not stopped yet still counts as running. The request is logged as a
 // comment from by, so the next run sees it and the lost-runner count resets.
-func (s *Store) Rerun(ctx context.Context, ticketID, by string) (Ticket, error) {
-	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: "Run the job again."}}, "", "", "")
+func (s *Store) Rerun(ctx context.Context, ticketID, by string, verify ...LinkedPRVerifier) (Ticket, error) {
+	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: "Run the job again."}}, "", "", "", verify...)
 }
 
 // ErrRecoveryRequired means a failed job or a denied/expired gate cannot restart generically.
@@ -1963,12 +1963,12 @@ var ErrRecoveryRequired = errors.New("this job requires individual recovery revi
 // RerunFromStep resumes an otherwise rerunnable job using a saved checkpoint.
 // Failed jobs must use Recover. It returns ErrNoCheckpoint when the latest run has
 // no saved checkpoint, or ErrStillWorking when a run is still active.
-func (s *Store) RerunFromStep(ctx context.Context, ticketID, by, fromStep string) (Ticket, error) {
+func (s *Store) RerunFromStep(ctx context.Context, ticketID, by, fromStep string, verify ...LinkedPRVerifier) (Ticket, error) {
 	fromStep = strings.TrimSpace(fromStep)
 	if fromStep == "" {
 		return Ticket{}, ErrInvalidResumeStep
 	}
-	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: fmt.Sprintf("Retry from step %s.", fromStep)}}, fromStep, "", "")
+	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: fmt.Sprintf("Retry from step %s.", fromStep)}}, fromStep, "", "", verify...)
 }
 
 // Comment is one comment to add to a ticket's log. Key, when set, is unique:
@@ -1988,7 +1988,21 @@ func (s *Store) Reply(ctx context.Context, ticketID, by string, comments []Comme
 // reply runs a ticket again and records it as one human touch of kind. When
 // fromStep is non-empty, the next run resumes from the latest failed run's
 // saved checkpoint starting at fromStep.
-func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments []Comment, fromStep, recoveryRunID, recoveryInstruction string) (Ticket, error) {
+func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments []Comment, fromStep, recoveryRunID, recoveryInstruction string, verify ...LinkedPRVerifier) (Ticket, error) {
+	var observed *Ticket
+	if kind == TouchRerun && len(verify) > 0 {
+		before, err := s.Ticket(ctx, ticketID)
+		if err != nil {
+			return Ticket{}, err
+		}
+		if before.State == StateWorking || before.State == StateWaiting {
+			return Ticket{}, ErrStillWorking
+		}
+		if err := VerifyLinkedRerun(ctx, before, verify[0]); err != nil {
+			return Ticket{}, err
+		}
+		observed = &before
+	}
 	var ticket Ticket
 	err := s.inTx(ctx, func(tx querier) error {
 		var err error
@@ -2021,6 +2035,17 @@ func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments [
 		}
 		if recoveryRunID == "" && (ticket.State == StateFailed || recoveryGateHeld(ticket)) {
 			return ErrRecoveryRequired
+		}
+		if kind == TouchRerun {
+			if err := VerifyLinkedRerun(ctx, ticket, nil); err != nil {
+				return err
+			}
+			if observed != nil && !sameRerunObservation(ticket, *observed) {
+				return ErrLinkedPRUnverified
+			}
+			if observed != nil && recoveryRunID == "" && ticket.PRNumber > 0 {
+				return ErrExistingPR
+			}
 		}
 		checkpointRunID := ""
 		if recoveryRunID != "" {
