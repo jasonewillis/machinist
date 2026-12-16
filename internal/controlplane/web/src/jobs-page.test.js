@@ -783,7 +783,7 @@ test("Jobs skeleton reserves room for the repo filter", { timeout: 30000 }, asyn
   assert.ok(document.querySelector(".jobs-skeleton .skeleton-source-filter"));
 });
 
-test("Triage sorts by displayed status, risk, and newest update without changing filters", { timeout: 30000 }, async context => {
+test("Shift-click adds sort columns in order without changing filters", { timeout: 30000 }, async context => {
   const { cleanup } = setupDOM("list");
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
   const { createRoot } = await import("react-dom/client");
@@ -800,14 +800,24 @@ test("Triage sorts by displayed status, risk, and newest update without changing
   ];
   await act(async () => root.render(React.createElement(JobsPage, { tickets, runners: [], loaded: true, role: "viewer" })));
   const ids = () => [...document.querySelectorAll(".jobs tbody .job-title")].map(cell => cell.textContent);
-  const triage = document.querySelector(".jobs-triage-sort button");
-  await act(async () => triage.click());
-  assert.equal(triage.getAttribute("aria-pressed"), "true");
+  const header = column => document.querySelector(`th [data-column=${column}] .sort-header`);
+  const append = (column, ctrlKey = false) => act(async () => header(column).dispatchEvent(new window.MouseEvent("click", { bubbles: true, shiftKey: true, ctrlKey })));
+  await act(async () => header("status").click());
+  await append("risk");
+  await append("updated", true);
+  assert.deepEqual(["status", "risk", "updated"].map(column => header(column).querySelector("sup").textContent), ["1", "2", "3"]);
+  assert.equal(header("status").closest("th").getAttribute("aria-sort"), "ascending");
+  assert.equal(header("risk").closest("th").getAttribute("aria-sort"), "none");
   assert.deepEqual(ids(), [5, 4, 3, 2, 1, 6].map(id => `Job #${id}`));
   await act(async () => document.querySelector('[data-filter="failed"]').click());
   assert.deepEqual(ids(), [5, 4, 3, 2].map(id => `Job #${id}`));
-  await act(async () => [...document.querySelectorAll("th button")].find(button => button.textContent === "Job").click());
-  assert.equal(triage.getAttribute("aria-pressed"), "false");
+  await append("risk");
+  assert.deepEqual(ids(), [3, 5, 4, 2].map(id => `Job #${id}`));
+  await append("risk");
+  assert.equal(header("risk").querySelector("sup"), null);
+  assert.equal(header("updated").querySelector("sup").textContent, "2");
+  await act(async () => header("job").click());
+  assert.equal(header("status").querySelector("sup"), null);
   assert.deepEqual(ids(), [2, 3, 4, 5].map(id => `Job #${id}`));
 });
 
@@ -823,7 +833,7 @@ test("Jobs column widths are independent, keyboard accessible, saved, and resett
   await act(async () => root.render(React.createElement(JobsPage, { tickets: [makeTicket(1)], runners: [], loaded: true, role: "viewer" })));
   const table = document.querySelector(".jobs");
   const width = column => table.style.getPropertyValue(`--jobs-width-${column}`);
-  assert.equal(document.querySelectorAll(".job-column-grip").length, 8);
+  assert.equal(document.querySelectorAll(".job-column-grip").length, 9);
   assert.equal(width("job"), "240px");
   assert.equal(width("risk"), "48px");
   assert.equal(width("source"), "");
@@ -833,12 +843,17 @@ test("Jobs column widths are independent, keyboard accessible, saved, and resett
   assert.equal(width("job"), "232px");
   assert.equal(width("repo"), "140px");
   assert.equal(grip.closest("th").getAttribute("aria-sort"), "none");
-  assert.equal(JSON.parse(localStorage.getItem(key)).job, 232);
+  await eventually(() => assert.equal(JSON.parse(localStorage.getItem(key)).job, 232));
+  assert.match(document.querySelector('[aria-live="polite"]').textContent, /Job column: 232 pixels/);
   await press("Home");
   assert.equal(width("job"), "");
-  await act(async () => document.querySelector(".jobs-reset-widths").click());
+  const repoGrip = document.querySelector('[aria-label="Resize Repository column"]');
+  const riskGrip = document.querySelector('[aria-label="Resize Risk column"]');
+  await act(async () => {
+    for (const el of [repoGrip, riskGrip]) el.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+  });
   assert.equal(width("repo"), "");
-  assert.equal(localStorage.getItem(key), null);
+  await eventually(() => assert.equal(localStorage.getItem(key), null));
 });
 
 test("failed list rows offer read-only routes based on the recorded PR state", { timeout: 30000 }, async context => {
@@ -856,19 +871,18 @@ test("failed list rows offer read-only routes based on the recorded PR state", {
     makeTicket(5,{state:"pr_ready"}),
   ];
   await act(async () => root.render(React.createElement(JobsPage,{tickets, runners:[], loaded:true, role:"viewer"})));
-  const links = [...document.querySelectorAll(".job-recovery-hint")];
+  const links = [...document.querySelectorAll("tr[data-state=failed] .job-recovery-hint")];
   assert.deepEqual(links.map(a=>[a.textContent,a.getAttribute("href")]), [
     ["Check merged PR","https://github.com/owner/repo/pull/4"],
     ["Open existing PR","https://github.com/owner/repo/pull/5"],
     ["Investigate","#/jobs/t_0003"],["Investigate","#/jobs/t_0004"],
   ]);
-  const hide = [...document.querySelectorAll("button")].find(button => button.textContent === "Hide failures with an open or merged PR");
-  await act(async () => hide.click());
-  assert.equal(document.querySelectorAll("tr[data-state=failed]").length, 2);
-  assert.match(document.querySelector(".jobs-triage-sort").textContent, /2 to investigate · 2 with PRs hidden/);
-  await act(async () => hide.click());
   assert.equal(document.querySelectorAll("tr[data-state=failed]").length, 4);
-  assert.match(document.querySelector(".jobs-triage-sort").textContent, /2 to investigate · 2 with PRs shown/);
+  assert.equal([...document.querySelectorAll("button")].some(button => /hide.*failures/i.test(button.textContent)), false);
+  await act(async () => document.querySelector('th [data-column="next"] .sort-header').click());
+  assert.deepEqual([...document.querySelectorAll("tbody [data-column=next] a.job-recovery-hint")].map(a => a.textContent),
+    ["Check merged PR", "Investigate", "Investigate", "Open existing PR", "Review job"]);
+  assert.equal(document.querySelectorAll("tr[data-state=failed]").length, 4);
 
 });
 
