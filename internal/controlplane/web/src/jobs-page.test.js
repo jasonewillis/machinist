@@ -328,7 +328,7 @@ test("Board places auto-merging PRs waiting on CI in Running with Waiting for CI
   const ciCard = document.querySelector('[aria-labelledby="board-running"] .board-card[data-state="waiting_for_ci"]');
   assert.ok(ciCard, "expected waiting_for_ci card in Running column");
   assert.match(ciCard.querySelector(".pill.pill-info")?.textContent || "", /Waiting for CI/);
-  assert.match(ciCard.querySelector(".board-card-next").textContent, /Waiting for CI.*No action now/);
+  assert.match(ciCard.querySelector(".board-card-next").textContent, /Check CI progress.*Last recorded: waiting for CI/);
   assert.match(document.querySelector(".board-card[data-state=needs_you] .board-card-next").textContent, /Review the hold/);
 
   // Switch to List view and confirm the Status column distinguishes Waiting for CI from Needs you.

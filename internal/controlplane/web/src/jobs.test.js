@@ -323,6 +323,10 @@ test("review routing describes recorded blockers without granting merge readines
   const ticket = { id: "test", repo: "owner/repo", pr_number: 12, pr_state: "open", state: "pr_ready" };
   const withHold = hold => ({ ...ticket, shipping: JSON.stringify({ hold }) });
   assert.equal(jobNextAction(ticket).label, "Check PR blocker");
+  assert.equal(jobNextAction({...ticket, shipping: "{}"}).label, "Check PR blocker");
+  const watch = {...ticket, shipping: '{"since":"2026-11-27T15:00:00Z"}'};
+  assert.equal(jobNextAction(watch).detail, "Last recorded: waiting for CI.");
+  assert.equal(jobNextAction({...watch, pr_state:"closed"}).label, "Check why PR closed");
   assert.equal(jobNextAction(withHold({ invalid: true })).label, "Check PR blocker");
   assert.equal(jobNextAction({...ticket, merge_gate_decision: "human_review"}).label, "Review recorded merge hold");
   assert.equal(jobNextAction({...ticket, merge_gate_decision: "approve"}).label, "Check PR blocker");

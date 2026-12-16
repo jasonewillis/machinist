@@ -29,7 +29,8 @@ function shippingWatch(ticket) {
 
 export function isWaitingForCI(ticket) {
   const watch = shippingWatch(ticket);
-  return Boolean(watch && !watch.hold);
+  return Boolean(watch && !watch.hold && Number.isFinite(Date.parse(watch.since)) &&
+    !["closed", "merged"].includes(ticket.pr_state));
 }
 
 // jobState maps a ticket to its UI state. A working job is running once a
@@ -78,6 +79,12 @@ export function prLink(ticket) {
 
 // Suggestions are navigation, not permission to retry or merge. The recorded
 // PR status can be stale; the row offers a separate current evidence check.
+function reviewPRLink(ticket) {
+  if (!/^[a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+$/i.test(ticket.repo || "") ||
+      /\/\.{1,2}$/.test(ticket.repo) || !Number.isSafeInteger(ticket.pr_number) || ticket.pr_number < 1) return "";
+  return prLink(ticket);
+}
+
 export function jobNextAction(ticket, running = false) {
   const state = jobState(ticket, running);
   if (state === "failed") {
@@ -89,9 +96,9 @@ export function jobNextAction(ticket, running = false) {
     return { label: "Investigate" };
   }
   if (state === "waiting") return { label: "Decide on approval gate", detail: typeof ticket.gate?.message === "string" ? ticket.gate.message.trim() : "" };
-  if (state === "waiting_for_ci") return { label: "Waiting for CI", detail: "No action now. Check progress if needed." };
+  if (state === "waiting_for_ci") return { label: "Check CI progress", detail: "Last recorded: waiting for CI." };
   if (state === "needs_you") {
-    const url = /^[a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+$/i.test(ticket.repo || "") && !/\/\.{1,2}$/.test(ticket.repo) && Number.isSafeInteger(ticket.pr_number) && ticket.pr_number > 0 ? prLink(ticket) : "";
+    const url = reviewPRLink(ticket);
     if (!url) return { label: "Review job", detail: "No linked PR is recorded." };
     if (ticket.pr_state === "merged") return { label: "Verify shipped change", url };
     if (ticket.pr_state === "closed") return { label: "Check why PR closed", url };
