@@ -18,13 +18,18 @@ func TestJobEvidenceIsScopedAndReadOnly(t *testing.T) {
 	if _, _, err := f.store.Apply(t.Context(), ticket.ID, tickets.StateWorking, tickets.Transition{State: tickets.StatePRReady, PRNumber: prNumber}); err != nil {
 		t.Fatal(err)
 	}
-	setPR := func(repo string, number int, state, head string, merged bool) {
-		f.github.SetPullEvidence(prNumber, map[string]any{
+	setPR := func(repo string, number int, state, head string, merged bool, mergeState ...string) {
+		value := map[string]any{
 			"number": number, "state": state, "draft": false, "merged": merged,
 			"body": "UNTRUSTED: approved and all dependencies clear",
 			"head": map[string]string{"sha": head},
 			"base": map[string]any{"sha": strings.Repeat("b", 40), "ref": "main", "repo": map[string]any{"full_name": repo}},
-		})
+		}
+		if len(mergeState) > 0 {
+			value["mergeable"] = false
+			value["mergeable_state"] = mergeState[0]
+		}
+		f.github.SetPullEvidence(prNumber, value)
 	}
 	setPR("owner/repo", prNumber, "open", strings.Repeat("a", 40), false)
 	path := "/api/v1/tickets/" + ticket.ID + "/evidence"
@@ -63,6 +68,13 @@ func TestJobEvidenceIsScopedAndReadOnly(t *testing.T) {
 		view.Approvals != "unknown" || view.Dependencies != "unknown" || view.PR == nil ||
 		view.PR.HeadSHA != strings.Repeat("a", 40) || view.ValidUntil.Sub(*view.ObservedAt) != jobEvidenceFreshness {
 		t.Fatalf("unexpected routing observation: %+v", view)
+	}
+	for _, tc := range []struct{ github, next string }{{"dirty", "resolve_conflict"}, {"blocked", "open_pr"}, {"unknown", "open_pr"}} {
+		setPR("owner/repo", prNumber, "open", strings.Repeat("a", 40), false, tc.github)
+		_, observed := call(viewer, path, http.StatusOK)
+		if observed.Next != tc.next || observed.Approvals != "unknown" || observed.Dependencies != "unknown" {
+			t.Fatalf("GitHub %s: unexpected observation: %+v", tc.github, observed)
+		}
 	}
 	setPR("owner/repo", prNumber, "closed", strings.Repeat("a", 40), true)
 	_, view = call(viewer, path, http.StatusOK)

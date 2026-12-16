@@ -9,12 +9,13 @@ import (
 
 // PullEvidence is structured GitHub metadata, not a review or approval.
 type PullEvidence struct {
-	Number  int    `json:"number"`
-	State   string `json:"state"`
-	Draft   bool   `json:"draft"`
-	HeadSHA string `json:"head_sha"`
-	BaseSHA string `json:"base_sha"`
-	BaseRef string `json:"base_ref"`
+	Number        int    `json:"number"`
+	State         string `json:"state"`
+	Draft         bool   `json:"draft"`
+	HeadSHA       string `json:"head_sha"`
+	BaseSHA       string `json:"base_sha"`
+	BaseRef       string `json:"base_ref"`
+	MergeConflict bool   `json:"merge_conflict,omitempty"`
 }
 
 // ReadPullEvidence takes one current observation of a pull request's state
@@ -32,12 +33,14 @@ func (c *Client) ReadPullEvidence(ctx context.Context, repository string, number
 		return PullEvidence{}, err
 	}
 	var pr struct {
-		Number int
-		State  string
-		Draft  *bool
-		Merged *bool
-		Head   struct{ SHA string }
-		Base   struct {
+		Number         int
+		State          string
+		Draft          *bool
+		Merged         *bool
+		Mergeable      *bool
+		MergeableState string `json:"mergeable_state"`
+		Head           struct{ SHA string }
+		Base           struct {
 			SHA  string
 			Ref  string
 			Repo struct {
@@ -66,5 +69,6 @@ func (c *Client) ReadPullEvidence(ctx context.Context, repository string, number
 		return PullEvidence{}, &Error{Kind: ErrorMalformed, Operation: operation, Detail: "ambiguous pull request state"}
 	}
 	return PullEvidence{Number: number, State: state, Draft: *pr.Draft,
-		HeadSHA: strings.ToLower(pr.Head.SHA), BaseSHA: strings.ToLower(pr.Base.SHA), BaseRef: pr.Base.Ref}, nil
+		HeadSHA: strings.ToLower(pr.Head.SHA), BaseSHA: strings.ToLower(pr.Base.SHA), BaseRef: pr.Base.Ref,
+		MergeConflict: state == StateOpen && pr.Mergeable != nil && !*pr.Mergeable && pr.MergeableState == "dirty"}, nil
 }

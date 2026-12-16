@@ -29,7 +29,9 @@ function shippingWatch(ticket) {
 
 export function isWaitingForCI(ticket) {
   const watch = shippingWatch(ticket);
-  return Boolean(watch && !watch.hold && Number.isFinite(Date.parse(watch.since)) &&
+  return Boolean(watch && !watch.hold && typeof watch.since === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(watch.since) &&
+    Number.isFinite(Date.parse(watch.since)) &&
     !["closed", "merged"].includes(ticket.pr_state));
 }
 

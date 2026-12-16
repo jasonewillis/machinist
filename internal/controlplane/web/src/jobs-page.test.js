@@ -385,7 +385,7 @@ test("Board places waiting gate jobs in Review with a Gate badge and includes th
   const card = document.querySelector(".board-card[data-state=needs_you] .board-card-next");
   assert.match(card.textContent, /Check PR blocker.*Merge readiness isn’t verified/);
   assert.equal(card.querySelector("a").getAttribute("href"), "https://github.com/owner/repo/pull/301");
-  assert.equal(card.querySelector("button"), null, "next step is navigation, not a merge control");
+  assert.deepEqual([...card.querySelectorAll("button")].map(button => button.textContent), ["Check linked PR now"], "board offers a read-only check, not a merge control");
 
   // Needs a person filter counts and matches both waiting and pr_ready jobs.
   const needsPersonChip = document.querySelector('.filter-chip[data-filter="needs_person"]');
@@ -936,7 +936,7 @@ test("checking a linked PR is explicit, uses only read evidence, and expires sta
   const calls = [];
   globalThis.fetch = async (path, options) => {
     calls.push([path, options.method]);
-    return { ok: true, status: 200, json: async () => calls.length === 1 ? good : { status: "unknown" } };
+    return { ok: true, status: 200, json: async () => calls.length === 1 ? good : calls.length === 2 ? { ...good, next: "resolve_conflict", reason: "merge_conflict" } : { status: "unknown" } };
   };
   await act(async () => root.render(React.createElement(JobEvidence, { ticket })));
   assert.equal(calls.length, 0);
@@ -949,6 +949,10 @@ test("checking a linked PR is explicit, uses only read evidence, and expires sta
   assert.match(observation.children[1].textContent, /Address any failed check first/);
   assert.equal(observation.querySelector("details").open, false);
   assert.match(observation.querySelector("details").textContent, /Owner approval and dependencies are not verified/);
+  await act(async () => check.click());
+  const conflict = document.querySelector('[aria-label="Current GitHub observation"]');
+  assert.match(conflict.textContent, /Next: Resolve merge conflict/);
+  assert.equal(conflict.querySelector("a").getAttribute("href"), "https://github.com/owner/repo/pull/31");
   await act(async () => check.click());
   assert.equal(document.querySelector('[aria-label="Current GitHub observation"]'), null);
   assert.match(document.querySelector(".job-pr-evidence").textContent, /evidence unavailable/);

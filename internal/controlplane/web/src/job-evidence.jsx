@@ -4,6 +4,7 @@ import { api } from "./api.js";
 const actions = {
   merged_pr: { title: "Verify the shipped change", guidance: "Check that the merged PR delivers what this job asked for. Don’t rerun it." },
   verify_merged: { title: "Verify the shipped change", guidance: "Check that the merged PR delivers what this job asked for. Don’t rerun it." },
+  merge_conflict: { title: "Resolve merge conflict", guidance: "GitHub reports a conflict with the target branch. Fix it on the existing PR and recheck the new commit before merging." },
   open_pr: { title: "Open the PR’s checks", path: "/checks", guidance: "Address any failed check first. If checks pass, look for unresolved review feedback or a hold in the PR conversation." },
   draft_pr: { title: "Open the draft PR", guidance: "Check what is missing before requesting review. Continue work on that PR instead of starting a new job." },
   closed_unmerged: { title: "Read why the PR was closed", guidance: "Check whether another PR replaced it before deciding whether more work is needed." },

@@ -324,6 +324,7 @@ test("review routing describes recorded blockers without granting merge readines
   const withHold = hold => ({ ...ticket, shipping: JSON.stringify({ hold }) });
   assert.equal(jobNextAction(ticket).label, "Check PR blocker");
   assert.equal(jobNextAction({...ticket, shipping: "{}"}).label, "Check PR blocker");
+  assert.equal(jobNextAction({...ticket, shipping: '{"since":"0"}'}).label, "Check PR blocker");
   const watch = {...ticket, shipping: '{"since":"2026-11-27T15:00:00Z"}'};
   assert.equal(jobNextAction(watch).detail, "Last recorded: waiting for CI.");
   assert.equal(jobNextAction({...watch, pr_state:"closed"}).label, "Check why PR closed");
