@@ -73,3 +73,28 @@ func TestLegacyRerunOnOpenPRIsNotAContinuation(t *testing.T) {
 		})
 	}
 }
+
+func TestLinkedRerunChecksClaimGenerationAfterRemoteLookup(t *testing.T) {
+	e, _, ticket := jobWithOpenPR(t)
+	_, err := e.Store.Reply(t.Context(), ticket.ID, "alice", []tickets.Comment{{Body: "Explicitly continue the same PR"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.VerifyLinkedPR = func(ctx context.Context, tkt tickets.Ticket) error {
+		_, _, err := e.Store.Apply(ctx, tkt.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateWorking, PRNumber: 43})
+		return err
+	}
+	tokenCalls := 0
+	e.GitHubToken = func(context.Context, string) (string, error) { tokenCalls++; return "", nil }
+	if err := e.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	req, err := e.Assign(t.Context(), "runner-1", []string{"steps"}, nil, false)
+	if req != nil || err != nil || tokenCalls != 0 {
+		t.Fatalf("stale claim: request=%v error=%v token requests=%d", req, err, tokenCalls)
+	}
+	got := ticketOf(t, e, ticket.ID)
+	if got.PRNumber != 43 || got.State != tickets.StateWorking {
+		t.Fatalf("new generation was overwritten: %+v", got)
+	}
+}

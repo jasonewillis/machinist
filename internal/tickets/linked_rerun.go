@@ -60,6 +60,27 @@ func (s *Store) LinkedDispatchIntent(ctx context.Context, claim *Claim) error {
 	return ErrExistingPR
 }
 
+// StillLinkedDispatch revalidates the actual claim after external reads and
+// before the control plane sends any credentials to a runner.
+func (s *Store) StillLinkedDispatch(ctx context.Context, claim *Claim) (bool, error) {
+	var current bool
+	err := s.inTx(ctx, func(tx querier) error {
+		ticket, err := s.loadTicketForUpdate(ctx, tx, claim.Ticket.ID)
+		if err != nil {
+			return err
+		}
+		run, err := s.loadRunForUpdate(ctx, tx, claim.Run.ID)
+		if err != nil {
+			return err
+		}
+		current = ticket.State == StateWorking && sameRerunObservation(ticket, claim.Ticket) &&
+			run.TicketID == ticket.ID && run.Status == RunRunning && !run.CancelRequested &&
+			run.Runner == claim.Run.Runner && sameTime(run.StartedAt, claim.Run.StartedAt)
+		return nil
+	})
+	return current, err
+}
+
 // HoldLinkedDispatch withdraws a claimed attempt before any runner payload was
 // sent. Keep the linked PR and saved work so the normal reconciliation loop
 // can record delivery. Do not synthesize a worker failure, merge, or trigger.
