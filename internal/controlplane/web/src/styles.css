@@ -188,7 +188,7 @@ main h1 { font-size: 22px; line-height: 1.25; font-weight: 600; letter-spacing: 
 .jobs tbody tr + tr td { border-top: 1px solid var(--border-subtle); }
 .jobs tr { position: relative; transition: background-color .12s ease; }
 .jobs tbody tr:hover { background: var(--surface-raised); }
-.jobs .job-title { width: 100%; min-width: 11rem; max-width: 0; overflow: hidden; font-size: 13.5px; font-weight: 500; letter-spacing: -.008em; text-overflow: ellipsis; }
+.jobs .job-title { font-size: 13.5px; font-weight: 500; letter-spacing: -.008em; }
 .jobs .job-title a::after { position: absolute; inset: 0; content: ""; }
 .jobs .job-detail { color: var(--muted-foreground); font-size: 12.5px; }
 .jobs .job-updated { color: var(--faint); font-size: 12px; text-align: right; }
@@ -1067,7 +1067,7 @@ a.source:hover span { text-decoration: underline; }
 .bulk-count{font-weight:600}.bulk-results{display:flex;flex-direction:column;gap:.15rem;flex-basis:100%}.bulk-problem{opacity:.8}
 .jobs tr[data-selected="true"]{background:color-mix(in srgb,currentColor 6%,transparent)}
 .list-card { overflow-x: auto; }
-@media (max-width: 1280px) { .jobs .job-source, .jobs .job-preset { display: none; } .jobs th, .jobs td { padding-left: 9px; padding-right: 9px; } }
+@media (max-width: 1280px) { .jobs th, .jobs td { padding-left: 9px; padding-right: 9px; } }
 
 /* Failed jobs stand out in the List and the Board. */
 .jobs tbody tr[data-state="failed"] { box-shadow: inset 3px 0 0 var(--danger, #e5484d); background: color-mix(in srgb, var(--danger, #e5484d) 7%, transparent); }
@@ -1083,3 +1083,39 @@ a.source:hover span { text-decoration: underline; }
 .job-pr-evidence p { margin: .25rem 0; max-width: 28ch; }
 /* Keep status actions clickable above the job-title row target. */
 .jobs .job-pr-evidence button, .jobs .job-recovery-hint { position: relative; z-index: 1; }
+
+/* List columns fit the longest visible cell up to a readable cap. User widths
+   apply to the contents, not shared table space, so resizing one leaves the
+   other columns alone. The list card contains horizontal scroll. */
+.jobs .job-cell-content { white-space: normal; overflow-wrap: anywhere; }
+.jobs .job-cell-content :is(.source, .pr-chip, .risk-badge, .sort-header, .pill, button) {
+  white-space: normal; overflow-wrap: anywhere; min-width: 0; max-width: 100%;
+}
+.jobs .job-cell-content :is(.source, .pr-chip, .risk-badge, .sort-header, .pill) > svg { flex: none; }
+.jobs .job-title a { white-space: normal; }
+.jobs .job-column-grip, .jobs-reset-widths { display: none; }
+
+@media (min-width: 901px) {
+  .jobs { width: max-content; }
+  .jobs th { position: relative; }
+  .jobs .job-cell-content { width: var(--job-column-width, max-content); max-width: var(--job-column-width, 21ch); }
+  .jobs .job-cell-content[data-column="job"] { --job-column-width: var(--jobs-width-job, initial); max-width: var(--job-column-width, 34ch); }
+  .jobs [data-column="source"] { --job-column-width: var(--jobs-width-source, initial); }
+  .jobs [data-column="repo"] { --job-column-width: var(--jobs-width-repo, initial); }
+  .jobs [data-column="pipeline"] { --job-column-width: var(--jobs-width-pipeline, initial); }
+  .jobs [data-column="pr"] { --job-column-width: var(--jobs-width-pr, initial); }
+  .jobs [data-column="risk"] { --job-column-width: var(--jobs-width-risk, initial); }
+  .jobs [data-column="status"] { --job-column-width: var(--jobs-width-status, initial); }
+  .jobs [data-column="updated"] { --job-column-width: var(--jobs-width-updated, initial); }
+  .jobs-reset-widths { display: inline-flex; }
+  .jobs .job-column-grip {
+    display: block; position: absolute; inset-block: 0; inset-inline-end: 0;
+    width: 12px; padding: 0; border: 0; background: transparent;
+    cursor: col-resize; touch-action: none;
+  }
+  .jobs .job-column-grip::after {
+    content: ""; position: absolute; inset-block: 7px; inset-inline-end: 3px;
+    width: 1px; background: var(--border);
+  }
+  .jobs .job-column-grip:is(:hover, :focus-visible)::after { background: var(--foreground); }
+}

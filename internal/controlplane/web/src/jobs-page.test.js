@@ -811,6 +811,36 @@ test("Triage sorts by displayed status, risk, and newest update without changing
   assert.deepEqual(ids(), [2, 3, 4, 5].map(id => `Job #${id}`));
 });
 
+test("Jobs column widths are independent, keyboard accessible, saved, and resettable", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => { await act(async () => root.unmount()); await server.close(); cleanup(); });
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const key = "machinist-jobs-column-widths";
+  localStorage.setItem(key, JSON.stringify({ job: 240, repo: 140, source: "bad", risk: 1 }));
+  await act(async () => root.render(React.createElement(JobsPage, { tickets: [makeTicket(1)], runners: [], loaded: true, role: "viewer" })));
+  const table = document.querySelector(".jobs");
+  const width = column => table.style.getPropertyValue(`--jobs-width-${column}`);
+  assert.equal(document.querySelectorAll(".job-column-grip").length, 8);
+  assert.equal(width("job"), "240px");
+  assert.equal(width("risk"), "48px");
+  assert.equal(width("source"), "");
+  const grip = document.querySelector('[aria-label="Resize Job column"]');
+  const press = key => act(async () => grip.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+  await press("ArrowLeft");
+  assert.equal(width("job"), "232px");
+  assert.equal(width("repo"), "140px");
+  assert.equal(grip.closest("th").getAttribute("aria-sort"), "none");
+  assert.equal(JSON.parse(localStorage.getItem(key)).job, 232);
+  await press("Home");
+  assert.equal(width("job"), "");
+  await act(async () => document.querySelector(".jobs-reset-widths").click());
+  assert.equal(width("repo"), "");
+  assert.equal(localStorage.getItem(key), null);
+});
+
 test("failed list rows offer read-only routes based on the recorded PR state", { timeout: 30000 }, async context => {
   const { cleanup } = setupDOM("list");
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
@@ -832,12 +862,13 @@ test("failed list rows offer read-only routes based on the recorded PR state", {
     ["Open existing PR","https://github.com/owner/repo/pull/5"],
     ["Investigate","#/jobs/t_0003"],["Investigate","#/jobs/t_0004"],
   ]);
-  const hide = [...document.querySelectorAll("button")].find(button => button.textContent === "Hide routed failures");
+  const hide = [...document.querySelectorAll("button")].find(button => button.textContent === "Hide failures with an open or merged PR");
   await act(async () => hide.click());
   assert.equal(document.querySelectorAll("tr[data-state=failed]").length, 2);
-  assert.match(document.querySelector(".jobs-triage-sort").textContent, /2 to investigate · 2 routed/);
+  assert.match(document.querySelector(".jobs-triage-sort").textContent, /2 to investigate · 2 with PRs hidden/);
   await act(async () => hide.click());
   assert.equal(document.querySelectorAll("tr[data-state=failed]").length, 4);
+  assert.match(document.querySelector(".jobs-triage-sort").textContent, /2 to investigate · 2 with PRs shown/);
 
 });
 

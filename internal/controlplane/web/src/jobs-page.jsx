@@ -84,21 +84,25 @@ function FailedJobNextAction({ ticket }) {
     rel={toPR ? "noreferrer" : undefined}>{label}</a>;
 }
 
+function JobCell({ column, className, children }) {
+  return <td className={className}><div className="job-cell-content" data-column={column}>{children}</div></td>;
+}
+
 function JobRow({ ticket, running, state, selectable, selected, onToggle, order }) {
   return <tr data-state={state === "failed" ? "failed" : undefined} data-selected={selected ? "true" : undefined}>
     {selectable !== undefined && <td className="job-select">
       <input type="checkbox" checked={selected} disabled={!selectable} onChange={() => {}} onClick={event => onToggle(ticket.id, { shift: event.shiftKey, order })} aria-label={`Select ${ticket.title || ticket.id}`} />
     </td>}
-    <td className="job-title"><a href={jobHref(ticket.id)}>{ticket.title || ticket.id}</a></td>
-    <td className="job-detail job-source"><Source source={ticket.source} /></td>
-    <td className="job-detail">{ticket.repo}</td>
-    <td className="job-detail job-preset">{ticket.pipeline || ticket.preset || ticket.agent}</td>
-    <td className="job-pr"><PRChip ticket={ticket} /></td>
-    <td className="job-risk"><RiskBadge ticket={ticket} /></td>
-    <td><State value={jobState(ticket, running)} />{state === "failed" && <FailedJobNextAction ticket={ticket} />}
+    <JobCell column="job" className="job-title"><a href={jobHref(ticket.id)}>{ticket.title || ticket.id}</a></JobCell>
+    <JobCell column="source" className="job-detail job-source"><Source source={ticket.source} /></JobCell>
+    <JobCell column="repo" className="job-detail">{ticket.repo}</JobCell>
+    <JobCell column="pipeline" className="job-detail job-preset">{ticket.pipeline || ticket.preset || ticket.agent}</JobCell>
+    <JobCell column="pr" className="job-pr"><PRChip ticket={ticket} /></JobCell>
+    <JobCell column="risk" className="job-risk"><RiskBadge ticket={ticket} /></JobCell>
+    <JobCell column="status"><State value={jobState(ticket, running)} />{state === "failed" && <FailedJobNextAction ticket={ticket} />}
       {["failed", "needs_you", "waiting_for_ci"].includes(state) && ticket.pr_number > 0 && <JobEvidence key={`${ticket.repo}/${ticket.pr_number}/${ticket.base_branch || ""}`} ticket={ticket} />}
-    </td>
-    <td className="job-updated"><time dateTime={ticket.updated_at}>{relativeTime(ticket.updated_at)}</time></td>
+    </JobCell>
+    <JobCell column="updated" className="job-updated"><time dateTime={ticket.updated_at}>{relativeTime(ticket.updated_at)}</time></JobCell>
   </tr>;
 }
 
@@ -113,16 +117,65 @@ const listColumns = [
   { key: "updated", label: "Updated", className: "job-updated" },
 ];
 
+const widthKey = "machinist-jobs-column-widths";
+const minColumn = 48;
+const maxColumn = 960;
+const clampWidth = width => Math.min(maxColumn, Math.max(minColumn, Math.round(width)));
+
+function savedWidths() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(widthKey));
+    return Object.fromEntries(listColumns.filter(({ key }) => Number.isFinite(stored?.[key]))
+      .map(({ key }) => [key, clampWidth(stored[key])]));
+  } catch { return {}; }
+}
+
+function ColumnGrip({ column, width, onResize }) {
+  const drag = useRef(null);
+  const displayedWidth = element => {
+    const header = element.closest("th");
+    const style = window.getComputedStyle(header);
+    return Math.max(minColumn, Math.round(header.getBoundingClientRect().width
+      - parseFloat(style.paddingLeft || 0) - parseFloat(style.paddingRight || 0)));
+  };
+  return <button type="button" className="job-column-grip" aria-label={`Resize ${column.label} column`}
+    title="Drag or use Left and Right arrows to resize. Double-click or press Home to auto-fit."
+    onPointerDown={event => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      const element = event.currentTarget;
+      drag.current = { x: event.clientX, width: displayedWidth(element), id: event.pointerId };
+      element.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    }}
+    onPointerMove={event => {
+      if (drag.current?.id !== event.pointerId) return;
+      const delta = event.clientX - drag.current.x;
+      if (delta || drag.current.moved) {
+        drag.current.moved = true;
+        onResize(column.key, clampWidth(drag.current.width + delta));
+      }
+    }}
+    onLostPointerCapture={() => { drag.current = null; }}
+    onDoubleClick={() => onResize(column.key, null)}
+    onKeyDown={event => {
+      if (!["ArrowLeft", "ArrowRight", "Home"].includes(event.key)) return;
+      event.preventDefault();
+      const delta = (event.shiftKey ? 32 : 8) * (event.key === "ArrowLeft" ? -1 : 1);
+      onResize(column.key, event.key === "Home" ? null : clampWidth((width ?? displayedWidth(event.currentTarget)) + delta));
+    }} />;
+}
+
 // SortHeader is a List column header that sorts the jobs on this page when
 // clicked: first click ascending, second descending, third back to newest first.
-function SortHeader({ column, sort, onSort }) {
+function SortHeader({ column, sort, onSort, width, onResize }) {
   const active = sort.column === column.key;
   const ariaSort = active ? (sort.direction === "desc" ? "descending" : "ascending") : "none";
   return <th scope="col" className={column.className} aria-sort={ariaSort}>
-    <button type="button" className="sort-header" data-active={active ? "true" : "false"} onClick={() => onSort(column.key)}>
+    <div className="job-cell-content" data-column={column.key}><button type="button" className="sort-header" data-active={active ? "true" : "false"} onClick={() => onSort(column.key)}>
       {column.label}
       {active && (sort.direction === "desc" ? <ArrowDown className="size-3" aria-hidden="true" /> : <ArrowUp className="size-3" aria-hidden="true" />)}
-    </button>
+    </button></div>
+    <ColumnGrip column={column} width={width} onResize={onResize} />
   </th>;
 }
 
@@ -160,6 +213,15 @@ function JobList({ jobs, running, pagination, onPrev, onNext, bulk }) {
   const showPagination = pagination && (pagination.totalPages > 1 || pagination.hasPrev || pagination.hasNext);
   const [sort, setSort] = useState({ column: "", direction: "asc" });
   const [hideRouted, setHideRouted] = useState(false);
+  const [widths, setWidths] = useState(savedWidths);
+  useEffect(() => { remember(widthKey, Object.keys(widths).length ? JSON.stringify(widths) : null); }, [widths]);
+  const onResize = (column, next) => setWidths(current => {
+    if (current[column] === next || (next === null && !(column in current))) return current;
+    const updated = { ...current };
+    if (next === null) delete updated[column]; else updated[column] = next;
+    return updated;
+  });
+  const widthStyle = Object.fromEntries(Object.entries(widths).map(([column, width]) => [`--jobs-width-${column}`, `${width}px`]));
   const onSort = column => setSort(current => {
     if (current.column !== column) return { column, direction: "asc" };
     if (current.direction === "asc") return { column, direction: "desc" };
@@ -176,19 +238,20 @@ function JobList({ jobs, running, pagination, onPrev, onNext, bulk }) {
     <div className="jobs-triage-sort">
       <Button type="button" variant="outline" size="sm" aria-pressed={triage}
         onClick={() => setSort({ column: triage ? "" : "triage", direction: "asc" })}>
-        Triage
+        Sort: Status → Risk → Updated
       </Button>
       {triage && <span role="status">Status, then highest risk, then most recently updated{showPagination && " (this page only)"}.</span>}
       {routed.size > 0 && <>
         <Button type="button" variant="outline" size="sm" aria-pressed={hideRouted}
-          onClick={() => setHideRouted(value => !value)}>Hide routed failures</Button>
-        <span>{failed.length - routed.size} to investigate · {routed.size} routed{showPagination && " (this page)"}</span>
+          onClick={() => setHideRouted(value => !value)}>Hide failures with an open or merged PR</Button>
+        <span>{failed.length - routed.size} to investigate · {routed.size} with PRs {hideRouted ? "hidden" : "shown"}{showPagination && " (this page)"}</span>
       </>}
+      {Object.keys(widths).length > 0 && <Button type="button" className="jobs-reset-widths" variant="outline" size="sm" onClick={() => setWidths({})}>Reset column widths</Button>}
     </div>
-    <div className="list-card"><table className="jobs">
+    <div className="list-card"><table className="jobs" style={widthStyle}>
       <thead><tr>
         {bulk && <th scope="col" className="job-select"><input type="checkbox" checked={allChosen} disabled={selectableIds.length === 0 || bulk.busy} onChange={() => bulk.setAll(allChosen ? [] : selectableIds)} aria-label="Select all jobs on this page" /></th>}
-        {listColumns.map(column => <SortHeader key={column.key} column={column} sort={sort} onSort={onSort} />)}
+        {listColumns.map(column => <SortHeader key={column.key} column={column} sort={sort} onSort={onSort} width={widths[column.key]} onResize={onResize} />)}
       </tr></thead>
       <tbody>{rows.map(ticket => <JobRow key={ticket.id} ticket={ticket} running={running.has(ticket.id)} state={jobState(ticket, running.has(ticket.id))}
         selectable={bulk ? canSelectJob(ticket, running.has(ticket.id)) && !bulk.busy : undefined} selected={bulk ? bulk.selected.has(ticket.id) : false} onToggle={bulk?.toggle} order={selectableIds} />)}</tbody>
