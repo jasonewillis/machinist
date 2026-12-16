@@ -65,16 +65,17 @@ function remember(key, value) {
   } catch { /* The choice lasts for this visit. */ }
 }
 
-function JobNextStep({ ticket, running, state }) {
+function JobNextStep({ ticket, running, state, compact = false }) {
   const action = jobNextAction(ticket, running);
   if (!action) return <span className="job-no-action" aria-label="No action suggested">—</span>;
-  const { label, url } = action;
+  const { label, url, detail } = action;
   return <>
     <a className="job-recovery-hint"
       title={url ? "Based on the last recorded PR status. Nothing starts automatically." : undefined}
       href={url || jobHref(ticket.id)} target={url ? "_blank" : undefined}
       rel={url ? "noreferrer" : undefined}>{label}</a>
-    {["failed", "needs_you", "waiting_for_ci"].includes(state) && ticket.pr_number > 0
+    {detail && <span className="job-next-reason">{detail}</span>}
+    {!compact && ["failed", "needs_you", "waiting_for_ci"].includes(state) && ticket.pr_number > 0
       && <JobEvidence key={`${ticket.repo}/${ticket.pr_number}/${ticket.base_branch || ""}`} ticket={ticket} />}
   </>;
 }
@@ -303,6 +304,10 @@ function JobCard({ ticket, state, showState, progress, now, select, canRetry = f
       {hasPipeline && <span className="preset-badge" title={`Pipeline: ${pipelineName}`}>{pipelineName}</span>}
       <PRChip ticket={ticket} />
       <RiskBadge ticket={ticket} />
+    </div>}
+    {["needs_you", "waiting", "waiting_for_ci"].includes(state) && <div className="board-card-next" aria-label="Next step">
+      <strong>Next step</strong>
+      <JobNextStep ticket={ticket} state={state} compact />
     </div>}
     {canRetry && state === "failed" && <div className="board-card-actions"><RetryAction ticket={ticket} /></div>}
   </li>;

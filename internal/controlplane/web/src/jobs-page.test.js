@@ -328,6 +328,8 @@ test("Board places auto-merging PRs waiting on CI in Running with Waiting for CI
   const ciCard = document.querySelector('[aria-labelledby="board-running"] .board-card[data-state="waiting_for_ci"]');
   assert.ok(ciCard, "expected waiting_for_ci card in Running column");
   assert.match(ciCard.querySelector(".pill.pill-info")?.textContent || "", /Waiting for CI/);
+  assert.match(ciCard.querySelector(".board-card-next").textContent, /Waiting for CI.*No action now/);
+  assert.match(document.querySelector(".board-card[data-state=needs_you] .board-card-next").textContent, /Review the hold/);
 
   // Switch to List view and confirm the Status column distinguishes Waiting for CI from Needs you.
   const listButton = [...document.querySelectorAll(".range button")].find(button => button.textContent.includes("List"));
@@ -379,6 +381,11 @@ test("Board places waiting gate jobs in Review with a Gate badge and includes th
   assert.ok(gateBadge, "expected Gate badge in waiting card footer");
   assert.equal(gateBadge.textContent, "Gate");
   assert.match(gateBadge.getAttribute("title") || "", /Promote build to production\?/);
+  assert.match(gateCard.querySelector(".board-card-next").textContent, /Decide on approval gate.*Promote build to production/);
+  const card = document.querySelector(".board-card[data-state=needs_you] .board-card-next");
+  assert.match(card.textContent, /Check PR blocker.*Merge readiness isn’t verified/);
+  assert.equal(card.querySelector("a").getAttribute("href"), "https://github.com/owner/repo/pull/301");
+  assert.equal(card.querySelector("button"), null, "next step is navigation, not a merge control");
 
   // Needs a person filter counts and matches both waiting and pr_ready jobs.
   const needsPersonChip = document.querySelector('.filter-chip[data-filter="needs_person"]');

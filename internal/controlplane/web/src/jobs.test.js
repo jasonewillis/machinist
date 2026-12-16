@@ -317,3 +317,18 @@ test("sortJobs orders List jobs by a column and keeps empty values last", () => 
   assert.deepEqual(ids("", "asc"), ["c", "b", "a"]);
   assert.deepEqual(jobs.map(job => job.id), ["a", "b", "c"]);
 });
+
+test("review routing describes recorded blockers without granting merge readiness", async () => {
+  const { jobNextAction } = await import("./jobs.js");
+  const ticket = { id: "test", repo: "owner/repo", pr_number: 12, pr_state: "open", state: "pr_ready" };
+  const withHold = hold => ({ ...ticket, shipping: JSON.stringify({ hold }) });
+  assert.equal(jobNextAction(ticket).label, "Check PR blocker");
+  assert.equal(jobNextAction(withHold({ invalid: true })).label, "Check PR blocker");
+  assert.equal(jobNextAction({...ticket, merge_gate_decision: "human_review"}).label, "Review recorded merge hold");
+  assert.equal(jobNextAction({...ticket, merge_gate_decision: "approve"}).label, "Check PR blocker");
+  assert.equal(jobNextAction(withHold("auto-merge is off")).label, "Verify PR before merging");
+  assert.equal(jobNextAction(withHold("the review still asks for changes")).label, "Address requested changes");
+  assert.equal(jobNextAction({...withHold("auto-merge is off"), pr_state:"merged"}).label, "Verify shipped change");
+  assert.equal(jobNextAction({...withHold("auto-merge is off"), pr_state:"closed"}).label, "Check why PR closed");
+  assert.equal(jobNextAction({...ticket, repo: "invalid/#fragment"}).url, undefined);
+});

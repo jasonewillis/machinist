@@ -15,15 +15,21 @@ export const stateLabels = {
 // isWaitingForCI reports whether a pr_ready ticket is waiting on CI checks to
 // auto-merge rather than held for human review. A JSON-encoded ship.Watch with
 // an empty or absent hold means Machinist will merge once checks pass.
-export function isWaitingForCI(ticket) {
-  if (ticket?.state !== "pr_ready" || typeof ticket.shipping !== "string" || !ticket.shipping) return false;
+function shippingWatch(ticket) {
+  if (ticket?.state !== "pr_ready" || typeof ticket.shipping !== "string" || !ticket.shipping) return null;
   try {
     const parsed = JSON.parse(ticket.shipping);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
-    return !parsed.hold;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+        (parsed.hold !== undefined && typeof parsed.hold !== "string")) return null;
+    return parsed;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function isWaitingForCI(ticket) {
+  const watch = shippingWatch(ticket);
+  return Boolean(watch && !watch.hold);
 }
 
 // jobState maps a ticket to its UI state. A working job is running once a
@@ -82,9 +88,24 @@ export function jobNextAction(ticket, running = false) {
     if (url && plan.state === "open_pr") return { label: "Open existing PR", url };
     return { label: "Investigate" };
   }
-  if (state === "needs_you") return { label: ticket.pr_number > 0 ? "Check PR blocker" : "Review job" };
-  if (state === "waiting") return { label: "Review approval gate" };
-  if (state === "waiting_for_ci") return { label: "Check CI" };
+  if (state === "waiting") return { label: "Decide on approval gate", detail: typeof ticket.gate?.message === "string" ? ticket.gate.message.trim() : "" };
+  if (state === "waiting_for_ci") return { label: "Waiting for CI", detail: "No action now. Check progress if needed." };
+  if (state === "needs_you") {
+    const url = /^[a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+$/i.test(ticket.repo || "") && !/\/\.{1,2}$/.test(ticket.repo) && Number.isSafeInteger(ticket.pr_number) && ticket.pr_number > 0 ? prLink(ticket) : "";
+    if (!url) return { label: "Review job", detail: "No linked PR is recorded." };
+    if (ticket.pr_state === "merged") return { label: "Verify shipped change", url };
+    if (ticket.pr_state === "closed") return { label: "Check why PR closed", url };
+    const hold = shippingWatch(ticket)?.hold;
+    if (hold === "auto-merge is off")
+      return { label: "Verify PR before merging", url, detail: "Machinist recorded auto-merge as off." };
+    if (hold === "the review still asks for changes")
+      return { label: "Address requested changes", url, detail: "The review did not accept this change." };
+    if (hold?.startsWith("the review needs a person's decision") || hold?.startsWith("merge gate requires human review"))
+      return { label: "Review the hold", detail: "A human decision was recorded as required." };
+    if (ticket.merge_gate_decision === "human_review")
+      return { label: "Review recorded merge hold", detail: "The last merge gate required a person." };
+    return { label: "Check PR blocker", url, detail: "Merge readiness isn’t verified." };
+  }
   return null;
 }
 
