@@ -936,7 +936,12 @@ test("checking a linked PR is explicit, uses only read evidence, and expires sta
   const check = document.querySelector(".job-pr-evidence button");
   await act(async () => check.click());
   assert.deepEqual(calls, [[`/api/v1/tickets/${ticket.id}/evidence`, "GET"]]);
-  assert.match(document.querySelector('[aria-label="Current GitHub observation"]').textContent, /Owner approval and dependencies are not verified/);
+  const observation = document.querySelector('[aria-label="Current GitHub observation"]');
+  assert.match(observation.firstElementChild.textContent, /Next: Open the PR’s checks/);
+  assert.equal(observation.querySelector("a").getAttribute("href"), "https://github.com/owner/repo/pull/31/checks");
+  assert.match(observation.children[1].textContent, /Address any failed check first/);
+  assert.equal(observation.querySelector("details").open, false);
+  assert.match(observation.querySelector("details").textContent, /Owner approval and dependencies are not verified/);
   await act(async () => check.click());
   assert.equal(document.querySelector('[aria-label="Current GitHub observation"]'), null);
   assert.match(document.querySelector(".job-pr-evidence").textContent, /evidence unavailable/);
