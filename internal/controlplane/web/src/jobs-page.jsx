@@ -173,7 +173,7 @@ function SortHeader({ column, sort, onSort, width, onResize, onAnnounce }) {
   return <th scope="col" className={column.className} aria-sort={index === 0 ? direction : "none"}>
     <div className="job-cell-content" data-column={column.key}><button type="button" className="sort-header"
       data-active={active ? "true" : "false"} title="Click to sort first. Shift-click or Ctrl+Shift-click to add or change another sort column."
-      onClick={event => onSort(column.key, event.shiftKey)}>
+      onClick={event => onSort(column.key, event.shiftKey || event.nativeEvent.pointerType === "touch")}>
       {column.label}
       {active && (descending ? <ArrowDown className="size-3" aria-hidden="true" /> : <ArrowUp className="size-3" aria-hidden="true" />)}
       {active && sort.length > 1 && <sup aria-hidden="true">{index + 1}</sup>}
@@ -235,7 +235,8 @@ function JobList({ jobs, running, pagination, onPrev, onNext, bulk }) {
   const allChosen = selectableIds.length > 0 && selectableIds.every(id => bulk.selected.has(id));
   return <>
     <span className="sr-only" aria-live="polite">{announcement}</span>
-    <p className="jobs-list-sort-hint">Click to sort first. Shift-click or Ctrl+Shift-click another column to add it{showPagination && " (this page only)"}.</p>
+    <p className="jobs-list-sort-hint"><span className="jobs-sort-mouse">Click to sort first. Shift-click or Ctrl+Shift-click another column to add it</span>
+      <span className="jobs-sort-touch">Tap column headers in order to sort</span>{showPagination && " (this page only)"}.</p>
     <div className="list-card"><table className="jobs" style={widthStyle}>
       <thead><tr>
         {bulk && <th scope="col" className="job-select"><input type="checkbox" checked={allChosen} disabled={selectableIds.length === 0 || bulk.busy} onChange={() => bulk.setAll(allChosen ? [] : selectableIds)} aria-label="Select all jobs on this page" /></th>}

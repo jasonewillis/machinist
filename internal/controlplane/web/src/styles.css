@@ -642,16 +642,11 @@ a.source:hover span { text-decoration: underline; }
   .runner-row > :last-child { margin-left: auto; }
   .runner-jobs li { flex-wrap: wrap; gap: 4px 12px; }
   .runner-jobs a { flex-basis: 100%; }
-  .jobs .job-detail, .jobs thead { display: none; }
   .source-filter { width: 100%; }
   .job-select-filters { width: 100%; flex-wrap: nowrap; }
   .job-select-filters > * { flex: 1 1 0; min-width: 0; width: auto; }
   .job-repo-filter-panel { max-width: calc(100vw - 32px); }
 }
-@media (max-width: 767px) {
-  .jobs .job-pr, .jobs .job-risk { display: none; }
-}
-
 @media (max-width: 767px) {
   .page { gap: 16px; padding: 20px 16px 48px; }
   .job-head { flex-direction: column; gap: 8px; }
@@ -1076,7 +1071,12 @@ a.source:hover span { text-decoration: underline; }
 .board-card-select:disabled { cursor: not-allowed; opacity: .35; }
 .bulk-failed-note { color: var(--danger, #e5484d); }
 
-.jobs-list-sort-hint { display: none; color: var(--muted-foreground); font-size: .75rem; }
+.jobs-list-sort-hint { color: var(--muted-foreground); font-size: .75rem; }
+.jobs-sort-touch { display: none; }
+@media (pointer: coarse) {
+  .jobs-sort-mouse { display: none; }
+  .jobs-sort-touch { display: inline; }
+}
 
 .job-recovery-hint { display: block; margin-top: 4px; width: fit-content; color: var(--info); font-size: 0.75rem; text-decoration: underline; text-underline-offset: 2px; }
 .job-pr-evidence { margin-top: .25rem; font-size: .8rem; overflow-wrap: anywhere; }
@@ -1093,33 +1093,31 @@ a.source:hover span { text-decoration: underline; }
 }
 .jobs .job-cell-content :is(.source, .pr-chip, .risk-badge, .sort-header, .pill) > svg { flex: none; }
 .jobs .job-title a { white-space: normal; }
-.jobs .job-column-grip { display: none; }
 .jobs .job-no-action { color: var(--faint); }
-@media (max-width: 900px) { .jobs .job-title { min-width: 11ch; } }
-
-@media (min-width: 901px) {
-  .jobs { width: max-content; }
-  .jobs th { position: relative; padding-inline-end: max(18px, 1rem); }
-  .jobs .job-cell-content { width: var(--job-column-width, max-content); max-width: var(--job-column-width, 21ch); }
-  .jobs .job-cell-content[data-column="job"] { --job-column-width: var(--jobs-width-job, initial); max-width: var(--job-column-width, 34ch); }
-  .jobs [data-column="next"] { --job-column-width: var(--jobs-width-next, initial); }
-  .jobs [data-column="source"] { --job-column-width: var(--jobs-width-source, initial); }
-  .jobs [data-column="repo"] { --job-column-width: var(--jobs-width-repo, initial); }
-  .jobs [data-column="pipeline"] { --job-column-width: var(--jobs-width-pipeline, initial); }
-  .jobs [data-column="pr"] { --job-column-width: var(--jobs-width-pr, initial); }
-  .jobs [data-column="risk"] { --job-column-width: var(--jobs-width-risk, initial); }
-  .jobs [data-column="status"] { --job-column-width: var(--jobs-width-status, initial); }
-  .jobs [data-column="updated"] { --job-column-width: var(--jobs-width-updated, initial); }
-  .jobs-list-sort-hint { display: block; }
-  .jobs .job-column-grip {
-    display: block; position: absolute; inset-block: 0; inset-inline-end: 0;
-    width: 18px; padding: 0; border: 0; background: transparent;
-    cursor: col-resize; touch-action: none;
-  }
-  .jobs .job-column-grip::after {
-    content: ""; position: absolute; inset-block: 7px; inset-inline-end: 3px;
-    width: 1px; background: var(--border);
-  }
-  .jobs .job-column-grip:focus-visible { outline: 2px solid var(--foreground); outline-offset: -2px; }
-  .jobs .job-column-grip:is(:hover, :focus-visible)::after { background: var(--foreground); }
+.jobs { width: max-content; }
+.jobs th { position: relative; padding-inline-end: 22px; }
+.jobs .job-cell-content { width: var(--job-column-width, max-content); max-width: var(--job-column-width, 21ch); }
+.jobs .job-cell-content[data-column="job"] { --job-column-width: var(--jobs-width-job, initial); max-width: var(--job-column-width, 34ch); }
+.jobs [data-column="next"] { --job-column-width: var(--jobs-width-next, initial); }
+.jobs [data-column="source"] { --job-column-width: var(--jobs-width-source, initial); }
+.jobs [data-column="repo"] { --job-column-width: var(--jobs-width-repo, initial); }
+.jobs [data-column="pipeline"] { --job-column-width: var(--jobs-width-pipeline, initial); }
+.jobs [data-column="pr"] { --job-column-width: var(--jobs-width-pr, initial); }
+.jobs [data-column="risk"] { --job-column-width: var(--jobs-width-risk, initial); }
+.jobs [data-column="status"] { --job-column-width: var(--jobs-width-status, initial); }
+.jobs [data-column="updated"] { --job-column-width: var(--jobs-width-updated, initial); }
+.jobs .job-column-grip {
+  display: block; position: absolute; inset-block: 0; inset-inline-end: 0;
+  width: 22px; padding: 0; border: 0; background: transparent;
+  cursor: col-resize; touch-action: none;
+}
+.jobs .job-column-grip::after {
+  content: ""; position: absolute; inset-block: 7px; inset-inline-end: 3px;
+  width: 1px; background: var(--border);
+}
+.jobs .job-column-grip:focus-visible { outline: 2px solid var(--foreground); outline-offset: -2px; }
+.jobs .job-column-grip:is(:hover, :focus-visible)::after { background: var(--foreground); }
+@media (max-width: 900px) {
+  .jobs .job-cell-content { max-width: var(--job-column-width, 15ch); }
+  .jobs .job-cell-content[data-column="job"] { max-width: var(--job-column-width, 22ch); }
 }

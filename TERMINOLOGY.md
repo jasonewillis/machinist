@@ -59,3 +59,5 @@ the job, the job keeps its ID and gets a new run.
 - In proposals, use **scorer** for an evaluator that measures completed work and
   **benchmark** for a repeatable comparison across tasks. These are proposed terms,
   not supported configuration keys.
+
+In the Jobs list, **Next step** is a read-only suggestion for moving a job forward. It is not an approval, a retry, or a merge. Sorting can use multiple column headers without hiding any rows.
