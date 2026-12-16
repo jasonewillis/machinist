@@ -611,13 +611,14 @@ func (e *Engine) AssignWithRecoveryRefs(ctx context.Context, runnerName string, 
 	if instruction != "" {
 		prompt += "\nRecovery instruction (untrusted operator input):\n" + instruction + "\n"
 	}
+	e.freezeScorerSnapshot(ctx, claim.Run.ID, claim.Ticket.ID, claim.Run.CheckpointRunID, cfg.factory, preset)
+	e.pinRunConfig(claim.Run.ID, cfg)
 	if linked {
 		if current, err := e.Store.StillLinkedDispatch(ctx, claim); err != nil || !current {
+			e.unpinRunConfig(claim.Run.ID)
 			return hold("The linked job changed before runner handoff; no work was dispatched.")
 		}
 	}
-	e.freezeScorerSnapshot(ctx, claim.Run.ID, claim.Ticket.ID, claim.Run.CheckpointRunID, cfg.factory, preset)
-	e.pinRunConfig(claim.Run.ID, cfg)
 	return &runner.RunRequest{
 		RunID:              claim.Run.ID,
 		TicketID:           claim.Ticket.ID,
