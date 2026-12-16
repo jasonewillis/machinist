@@ -1315,7 +1315,7 @@ func TestReplyAfterAMergeForgetsTheMergedPullRequest(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	again, err := store.Rerun(t.Context(), ticket.ID, "alice")
+	again, err := store.Reply(t.Context(), ticket.ID, "alice", []Comment{{Body: "Handle this follow-up."}})
 	if err != nil {
 		t.Fatal(err)
 	}

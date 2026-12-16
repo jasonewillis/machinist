@@ -413,10 +413,14 @@ func TestStewardRequeuePersistsCountAcrossRestartsAndSkipsHumanTouches(t *testin
 		t.Fatalf("human touches inflated by steward: %+v", stats.Touches)
 	}
 
-	// A human rerun resets steward_retries to 0.
-	rerun, err := store.Rerun(ctx, ticket.ID, "alice")
-	if err != nil || rerun.StewardRetries != 0 {
-		t.Fatalf("human rerun = %+v, err = %v", rerun, err)
+	// A generic rerun must not reopen shipped work. An explicit follow-up
+	// starts a fresh generation and resets the Steward retry count.
+	if _, err := store.Rerun(ctx, ticket.ID, "alice"); !errors.Is(err, ErrAlreadyShipped) {
+		t.Fatalf("generic rerun on shipped job: %v", err)
+	}
+	followUp, err := store.Reply(ctx, ticket.ID, "alice", []Comment{{Body: "Handle this follow-up."}})
+	if err != nil || followUp.StewardRetries != 0 {
+		t.Fatalf("human follow-up = %+v, err = %v", followUp, err)
 	}
 }
 

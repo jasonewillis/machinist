@@ -1133,7 +1133,7 @@ func (p *polling) setPR(t *testing.T, id, state string) error {
 	return err
 }
 
-func TestRunningAMergedJobAgainMovesItsIssueBackToInProgress(t *testing.T) {
+func TestExplicitFollowUpMovesMergedIssueBackToInProgress(t *testing.T) {
 	p := newPolling(t)
 	job := p.started(t)
 	if _, _, err := p.store.Apply(t.Context(), job.ID, tickets.StateWorking, tickets.Transition{State: tickets.StatePRReady, PRNumber: 7}); err != nil {
@@ -1146,7 +1146,14 @@ func TestRunningAMergedJobAgainMovesItsIssueBackToInProgress(t *testing.T) {
 	if got := p.linear.stateOf("a1"); got != "s-done" {
 		t.Fatalf("state = %q", got)
 	}
-	if _, err := p.store.Rerun(t.Context(), job.ID, "owain"); err != nil {
+	if _, err := p.store.Rerun(t.Context(), job.ID, "owain"); !errors.Is(err, tickets.ErrAlreadyShipped) {
+		t.Fatalf("generic rerun on shipped job: %v", err)
+	}
+	p.poll(t)
+	if got := p.linear.stateOf("a1"); got != "s-done" {
+		t.Fatalf("refused retry changed issue state to %q", got)
+	}
+	if _, err := p.store.Reply(t.Context(), job.ID, "owain", []tickets.Comment{{Body: "Handle this follow-up."}}); err != nil {
 		t.Fatal(err)
 	}
 	p.poll(t)
@@ -1159,7 +1166,7 @@ func TestRunningAMergedJobAgainMovesItsIssueBackToInProgress(t *testing.T) {
 	}
 }
 
-func TestRunningAJobAgainAfterItsPullRequestEndedCommentsTheNewOne(t *testing.T) {
+func TestExplicitFollowUpAfterPullRequestEndedCommentsTheNewOne(t *testing.T) {
 	for _, ended := range []string{tickets.PRMerged, tickets.PRClosed} {
 		t.Run(ended, func(t *testing.T) {
 			p := newPolling(t)
@@ -1172,7 +1179,7 @@ func TestRunningAJobAgainAfterItsPullRequestEndedCommentsTheNewOne(t *testing.T)
 			}
 			p.poll(t)
 			before := len(p.linear.news("a1"))
-			if _, err := p.store.Rerun(t.Context(), job.ID, "owain"); err != nil {
+			if _, err := p.store.Reply(t.Context(), job.ID, "owain", []tickets.Comment{{Body: "Handle this follow-up."}}); err != nil {
 				t.Fatal(err)
 			}
 			if _, _, err := p.store.Apply(t.Context(), job.ID, tickets.StateWorking, tickets.Transition{State: tickets.StatePRReady, PRNumber: 8}); err != nil {

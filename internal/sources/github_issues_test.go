@@ -1004,7 +1004,7 @@ func TestGitHubIssuesCancelWithCommentDoesNotResurrect(t *testing.T) {
 	})
 }
 
-func TestGitHubIssuesRerunFinishedJobReopensIssue(t *testing.T) {
+func TestGitHubIssuesExplicitFollowUpReopensFinishedIssue(t *testing.T) {
 	p := newGHPolling(t, "owner/repo")
 	p.tracker.InProgressLabel = "in-progress"
 	p.poll(t)
@@ -1032,9 +1032,18 @@ func TestGitHubIssuesRerunFinishedJobReopensIssue(t *testing.T) {
 		t.Fatalf("expected closed unlabeled issue after Finish, got state=%q labels=%v", iss.state, iss.labels)
 	}
 
-	// Explicitly rerun the finished job (e.g. POST /machinist/jobs/{id}/rerun).
+	// A generic retry must leave shipped work and its issue closed.
 	p.now = p.now.Add(time.Minute)
-	if _, err := p.store.Rerun(t.Context(), job.ID, "alice"); err != nil {
+	if _, err := p.store.Rerun(t.Context(), job.ID, "alice"); !errors.Is(err, tickets.ErrAlreadyShipped) {
+		t.Fatalf("generic rerun on shipped job: %v", err)
+	}
+	p.poll(t)
+	if iss.state != "closed" || len(iss.labels) != 0 {
+		t.Fatalf("refused rerun changed the issue: state=%q labels=%v", iss.state, iss.labels)
+	}
+
+	// An explicit follow-up is new work and still reopens the issue.
+	if _, err := p.store.Reply(t.Context(), job.ID, "alice", []tickets.Comment{{Body: "Please handle a follow-up on this issue."}}); err != nil {
 		t.Fatal(err)
 	}
 	// First poll runs Start -> must reopen the issue and re-apply labels.
