@@ -15,7 +15,7 @@ test("publish recovery reads evidence automatically without sending a retry", as
   const calls = [];
   const evidence = {
     status: "observed", repository: "owner/repo", pushed_head: "a".repeat(40),
-    pr: { number: 31 }, next: "open_pr", valid_until: new Date(Date.now() + 25_000).toISOString(),
+    pr: { number: 31 }, reason: "pushed_commit_open_pr", next: "open_pr", valid_until: new Date(Date.now() + 25_000).toISOString(),
   };
   globalThis.fetch = async (url, init) => {
     calls.push([url, init?.method || "GET"]);
@@ -39,6 +39,9 @@ test("publish recovery reads evidence automatically without sending a retry", as
   assert.deepEqual(calls, [["/api/v1/tickets/t_1/evidence", "GET"]]);
   assert.equal(document.querySelector("a")?.href, "https://github.com/owner/repo/pull/31");
   assert.match(document.body.textContent, /Do not rerun/);
+  Object.assign(evidence, { pr: null });
+  await render("malformed");
+  assert.doesNotMatch(document.body.textContent, /No PR was found/);
   Object.assign(evidence, { status: "unknown", reason: "pushed_branch_changed" });
   await render("changed");
   assert.match(document.body.textContent, /changed/);

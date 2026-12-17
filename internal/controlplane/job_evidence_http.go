@@ -152,7 +152,7 @@ func (s *Server) getUnlinkedPublishEvidence(w http.ResponseWriter, r *http.Reque
 	}
 	defer release()
 	started := s.currentTime().UTC()
-	ref, err := s.client.FindPR(ctx, repo, ticket.Branch())
+	ref, err := s.client.FindPRForEvidence(ctx, repo, ticket.Branch())
 	if err != nil {
 		reply("lookup_unavailable")
 		return

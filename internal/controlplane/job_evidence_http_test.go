@@ -157,6 +157,9 @@ func TestPublishTimeoutChecksExactPushedWorkWithoutRetry(t *testing.T) {
 		}
 	}
 	check("pushed_commit_no_pr", "observed", 0)
+	f.github.SetBranchPRs(ticket.Branch(), nil)
+	check("lookup_unavailable", "unknown", 0)
+	f.github.SetBranchPRs(ticket.Branch(), []map[string]any{})
 	f.github.SetRef(map[string]any{"ref": "refs/heads/" + ticket.Branch(), "object": map[string]any{"type": "commit", "sha": strings.Repeat("c", 40)}})
 	check("pushed_branch_changed", "unknown", 0)
 	f.github.SetRef(map[string]any{})

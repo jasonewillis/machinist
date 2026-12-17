@@ -102,7 +102,10 @@ export function PublishEvidence({ ticket }) {
         const found = await api(`/api/v1/tickets/${encodeURIComponent(id)}/evidence`, { signal: controller.signal });
         if (controller.signal.aborted) return;
         const remaining = Date.parse(found?.valid_until) - Date.now();
-        if (found?.status === "observed" && sha.test(found.pushed_head) &&
+        const explicitNoPR = found?.reason === "pushed_commit_no_pr" && found.next === "verify_publish_only" && !found.pr;
+        const linked = /^pushed_commit_(open|closed|merged)_pr$/.test(found?.reason || "") &&
+          evidencePRLink({ repo, pr_number: found.pr?.number });
+        if ((explicitNoPR || linked) && found?.status === "observed" && sha.test(found.pushed_head) &&
           found.repository?.toLowerCase() === repo?.toLowerCase() && remaining > 0 && remaining <= 30_000) {
           setResult(found);
           setStatus("");
