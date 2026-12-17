@@ -86,3 +86,52 @@ export function JobEvidence({ ticket }) {
     {result && <EvidenceNextStep ticket={ticket} result={result} />}
   </div>;
 }
+
+// Mounts only on the recovery panel for a verified checkpoint shape. The
+// automatic lookup is read-only and runs once per displayed failed run.
+export function PublishEvidence({ ticket }) {
+  const [result, setResult] = useState(null);
+  const [status, setStatus] = useState("Checking GitHub for the saved work…");
+  const id = ticket.id;
+  const repo = ticket.repo;
+  useEffect(() => {
+    const controller = new AbortController();
+    let expiry;
+    async function check() {
+      try {
+        const found = await api(`/api/v1/tickets/${encodeURIComponent(id)}/evidence`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        const remaining = Date.parse(found?.valid_until) - Date.now();
+        if (found?.status === "observed" && sha.test(found.pushed_head) &&
+          found.repository?.toLowerCase() === repo?.toLowerCase() && remaining > 0 && remaining <= 30_000) {
+          setResult(found);
+          setStatus("");
+          expiry = setTimeout(() => {
+            setResult(null);
+            setStatus("GitHub observation expired. Reopen this job to verify it again.");
+          }, remaining);
+          return;
+        }
+        if (found?.reason === "pushed_branch_changed" || found?.reason === "pushed_pr_identity_changed") {
+          setStatus("The branch or PR changed. Inspect the existing work before publishing. Do not restart the build.");
+          return;
+        }
+      } catch {
+        if (controller.signal.aborted) return;
+      }
+      setStatus("GitHub could not verify the saved work. Check the job branch before publishing. Do not restart the build.");
+    }
+    check();
+    return () => { controller.abort(); clearTimeout(expiry); };
+  }, [id, repo]);
+
+  if (!result) return <p role="status">{status}</p>;
+  const link = evidencePRLink({ repo, pr_number: result.pr?.number });
+  if (link) {
+    return <p><a href={link} target="_blank" rel="noreferrer">Open PR #{result.pr.number}</a>. {result.next === "verify_merged"
+      ? "Verify the change already shipped. Do not rerun."
+      : result.next === "open_pr" ? "Continue on this PR. Do not rerun."
+      : "Check why it closed before publishing again."}</p>;
+  }
+  return <p>GitHub has commit <code>{result.pushed_head.slice(0, 8)}</code>. No PR was found for the job branch. Verify the target branch, then resume only publishing. No runner was started.</p>;
+}

@@ -144,6 +144,7 @@ case "$method $endpoint" in
 "GET repos/"*"/pulls/"*)
   number=${endpoint##*/}
   if [ -f "$dir/pull-evidence-$number" ]; then cat "$dir/pull-evidence-$number"; else echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi;;
+"GET repos/"*"/git/ref/heads/"*) show "$dir/ref" '{}';;
 "GET repos/"*"/branches/"*) show "$dir/branch" '{"protected":true}';;
 "GET repos/"*"/commits/"*)
   sha=${endpoint##*/}
@@ -273,7 +274,11 @@ func (g *GitHub) SetMergeSHA(number int, sha string) {
 	g.writeText("merge-sha-"+strconv.Itoa(number), sha)
 }
 
-// SetReviews sets a PR's reviews, as GitHub's REST API lists them.
+// SetRef supplies the branch ref payload for the publish preview.
+func (g *GitHub) SetRef(body map[string]any) {
+	g.write("ref", body)
+}
+
 func (g *GitHub) SetPullEvidence(number int, body map[string]any) {
 	g.write(fmt.Sprintf("pull-evidence-%d", number), body)
 }

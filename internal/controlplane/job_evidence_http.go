@@ -24,6 +24,7 @@ type jobEvidence struct {
 	Next         string                 `json:"next"`
 	Repository   string                 `json:"repository,omitempty"`
 	PR           *ghclient.PullEvidence `json:"pr,omitempty"`
+	PushedHead   string                 `json:"pushed_head,omitempty"`
 	ObservedAt   *time.Time             `json:"observed_at,omitempty"`
 	ValidUntil   *time.Time             `json:"valid_until,omitempty"`
 	Approvals    string                 `json:"approvals"`
@@ -56,7 +57,7 @@ func (s *Server) getJobEvidence(w http.ResponseWriter, r *http.Request, _ string
 		writeJSON(w, http.StatusOK, result)
 	}
 	if ticket.PRNumber < 1 {
-		reply("no_linked_pr")
+		s.getUnlinkedPublishEvidence(w, r, ticket, result)
 		return
 	}
 	repo := s.configuredEvidenceRepo(ticket.Repo)
@@ -118,5 +119,101 @@ func (s *Server) getJobEvidence(w http.ResponseWriter, r *http.Request, _ string
 		reply("draft_pr")
 	default:
 		reply("closed_unmerged")
+	}
+}
+
+// getUnlinkedPublishEvidence checks only the exact recorded job branch. Even an
+// unchanged commit with no PR is not approval to create one or start a runner.
+func (s *Server) getUnlinkedPublishEvidence(w http.ResponseWriter, r *http.Request, ticket tickets.Ticket, result jobEvidence) {
+	reply := func(reason string) {
+		result.Reason = reason
+		writeJSON(w, http.StatusOK, result)
+	}
+	head, err := s.store.PublishTimeoutHead(r.Context(), ticket)
+	if err != nil {
+		writeTicketError(w, err)
+		return
+	}
+	if head == "" {
+		reply("no_linked_pr")
+		return
+	}
+	repo := s.configuredEvidenceRepo(ticket.Repo)
+	if repo == "" {
+		reply("repository_not_configured")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), jobEvidenceLookupTimeout)
+	defer cancel()
+	release, err := s.acquireGitHubSlot(ctx)
+	if err != nil {
+		reply("lookup_unavailable")
+		return
+	}
+	defer release()
+	started := s.currentTime().UTC()
+	ref, err := s.client.FindPR(ctx, repo, ticket.Branch())
+	if err != nil {
+		reply("lookup_unavailable")
+		return
+	}
+	var pr *ghclient.PullEvidence
+	if ref != nil {
+		found, err := s.client.ReadPullEvidence(ctx, repo, ref.Number)
+		if err != nil {
+			reply("lookup_unavailable")
+			return
+		}
+		expectedBase := ticket.BaseBranch
+		if expectedBase == "" {
+			expectedBase = found.DefaultBranch
+		}
+		if expectedBase == "" || found.BaseRef != expectedBase || found.HeadRef != ticket.Branch() ||
+			found.HeadSHA != head || !strings.EqualFold(found.HeadRepo, repo) {
+			reply("pushed_pr_identity_changed")
+			return
+		}
+		pr = &found
+	} else {
+		actual, err := s.client.ReadBranchHead(ctx, repo, ticket.Branch())
+		if err != nil {
+			reply("lookup_unavailable")
+			return
+		}
+		if head != actual {
+			reply("pushed_branch_changed")
+			return
+		}
+	}
+	current, err := s.store.Ticket(ctx, ticket.ID)
+	if err != nil || current.PRNumber != 0 || current.UpdatedAt != ticket.UpdatedAt ||
+		current.Repo != ticket.Repo || current.BaseBranch != ticket.BaseBranch || s.configuredEvidenceRepo(current.Repo) != repo {
+		reply("ticket_link_changed")
+		return
+	}
+	currentHead, err := s.store.PublishTimeoutHead(ctx, current)
+	if err != nil || currentHead != head {
+		reply("ticket_link_changed")
+		return
+	}
+	expires := started.Add(jobEvidenceFreshness)
+	if now := s.currentTime(); now.Before(started) || !now.Before(expires) {
+		reply("stale_observation")
+		return
+	}
+	result.Status, result.Repository, result.PR = "observed", repo, pr
+	result.ObservedAt, result.ValidUntil, result.PushedHead = &started, &expires, head
+	switch {
+	case pr == nil:
+		result.Next = "verify_publish_only"
+		reply("pushed_commit_no_pr")
+	case pr.State == ghclient.StateOpen:
+		result.Next = "open_pr"
+		reply("pushed_commit_open_pr")
+	case pr.State == ghclient.StateMerged:
+		result.Next = "verify_merged"
+		reply("pushed_commit_merged_pr")
+	default:
+		reply("pushed_commit_closed_pr")
 	}
 }

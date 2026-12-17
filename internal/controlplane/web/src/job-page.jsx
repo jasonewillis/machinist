@@ -9,6 +9,7 @@ import { State, relativeTime, useNow } from "./display.jsx";
 import { failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, stateLabels, resumableStep } from "./jobs.js";
 import { RiskBadge } from "./risk-badge.jsx";
 import { jobHref } from "./routes.js";
+import { PublishEvidence } from "./job-evidence.jsx";
 import { retryHref } from "./retry.js";
 import { Source } from "./source-mark.jsx";
 import { executionDuration, gateDecisionNote, groupExecutions, latestAction, noStepsNote, pipeline, pollEvents, runSpend, spend, spendTitle, stepTime, steps, stitchExecution } from "./step-log.js";
@@ -447,7 +448,8 @@ function RunAgain({ ticketID, fromStep = "", onDone, onSignedOut }) {
 }
 
 // AssistedRecovery presents the server's decision before any retry.
-function AssistedRecovery({ ticketID, recovery, linkedPR, onDone, onSignedOut }) {
+function AssistedRecovery({ ticket, recovery, linkedPR, onDone, onSignedOut }) {
+  const ticketID = ticket.id;
   const [note, setNote] = useState("");
   const [instruction, setInstruction] = useState("Continue from the saved checkpoint. Reassess the failed step using the change described above.");
   const [busy, setBusy] = useState(false);
@@ -465,6 +467,7 @@ function AssistedRecovery({ ticketID, recovery, linkedPR, onDone, onSignedOut })
     <h2>Recovery plan</h2>
     <p>Dry run. Viewing this plan does not start a job.</p>
     <p>{recovery?.reason || "Recovery status is unavailable. Review the job before taking action."}</p>
+    {recovery?.action === "verify_published_branch" && <PublishEvidence key={recovery.run_id} ticket={ticket} />}
     {recovery?.action === "open_pr" && linkedPR && <Button asChild variant="outline" size="sm">
       <a href={linkedPR} target="_blank" rel="noreferrer">Open linked PR</a>
     </Button>}
@@ -807,7 +810,7 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
       This job cannot restart because its approval gate {ticket.gate.decision === "denied" ? "was denied" : "timed out"}.
     </p>}
     {finished && linkHeld && <p className="page-note" role="status">{shipped ? "The linked PR already merged. No rerun needed." : "Check the linked PR before starting more work."}</p>}
-    {canRun && state === "failed" && !shipped && <AssistedRecovery ticketID={ticket.id} recovery={detail.recovery} linkedPR={pr} onDone={onChange} onSignedOut={onSignedOut} />}
+    {canRun && state === "failed" && !shipped && <AssistedRecovery ticket={ticket} recovery={detail.recovery} linkedPR={pr} onDone={onChange} onSignedOut={onSignedOut} />}
     <dl className="job-facts">
       <div><dt>Source</dt><dd className="job-source"><Source source={ticket.source} />{original && <a href={original} target="_blank" rel="noreferrer">{sourceLinkText(original)}<ArrowUpRight className="size-3.5" aria-hidden="true" /></a>}</dd></div>
       {parentID && <div><dt>Parent job</dt><dd><a className="job-parent-link" href={jobHref(parentID)}>{parentID}</a></dd></div>}
