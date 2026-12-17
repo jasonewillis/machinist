@@ -8,7 +8,6 @@ const actions = {
   open_pr: { title: "Open the PR’s checks", path: "/checks", guidance: "Address any failed check first. If checks pass, look for unresolved review feedback or a hold in the PR conversation." },
   draft_pr: { title: "Open the draft PR", guidance: "Check what is missing before requesting review. Continue work on that PR instead of starting a new job." },
   closed_unmerged: { title: "Read why the PR was closed", guidance: "Check whether another PR replaced it before deciding whether more work is needed." },
-  target_branch_changed: { title: "Confirm the PR’s target branch", guidance: "Compare the branch shown on GitHub with the branch this job expected before continuing." },
 };
 
 function evidencePRLink(ticket) {
@@ -27,7 +26,6 @@ function EvidenceNextStep({ ticket, result }) {
     <p>{action.guidance}</p>
     <details><summary>What was checked</summary>
       <p>GitHub head <code>{result.pr.head_sha.slice(0, 8)}</code>; base <code>{result.pr.base_sha.slice(0, 8)}</code>.</p>
-      {result.reason === "target_branch_changed" && <p>Expected <code>{ticket.base_branch}</code>; GitHub shows <code>{result.pr.base_ref}</code>.</p>}
       <p>Owner approval and dependencies are not verified here.</p>
     </details>
   </div>;
@@ -72,7 +70,9 @@ export function JobEvidence({ ticket }) {
       if (controller.signal.aborted) return;
       const current = currentJobEvidence(next, ticket);
       setResult(current);
-      setStatus(current ? "" : "Current PR evidence unavailable. Verify the source before acting.");
+      setStatus(current ? "" : next?.reason === "target_branch_changed" || next?.reason === "linked_pr_identity_changed"
+        ? "The linked PR does not match this job’s source or target. Verify the link before acting. Do not rerun."
+        : "Current PR evidence unavailable. Verify the source before acting.");
     } catch {
       if (!controller.signal.aborted) setStatus("Current PR evidence unavailable. Verify the source before acting.");
     } finally {
@@ -103,7 +103,7 @@ export function PublishEvidence({ ticket }) {
         if (controller.signal.aborted) return;
         const remaining = Date.parse(found?.valid_until) - Date.now();
         const explicitNoPR = found?.reason === "pushed_commit_no_pr" && found.next === "verify_publish_only" && !found.pr;
-        const linked = /^pushed_commit_(open|closed|merged)_pr$/.test(found?.reason || "") &&
+        const linked = /^pushed_commit_(open|closed|merged|conflict)_pr$/.test(found?.reason || "") &&
           evidencePRLink({ repo, pr_number: found.pr?.number });
         if ((explicitNoPR || linked) && found?.status === "observed" && sha.test(found.pushed_head) &&
           found.repository?.toLowerCase() === repo?.toLowerCase() && remaining > 0 && remaining <= 30_000) {
@@ -133,6 +133,7 @@ export function PublishEvidence({ ticket }) {
   if (link) {
     return <p><a href={link} target="_blank" rel="noreferrer">Open PR #{result.pr.number}</a>. {result.next === "verify_merged"
       ? "Verify the change already shipped. Do not rerun."
+      : result.next === "resolve_conflict" ? "Resolve the merge conflict on this PR. Do not rerun."
       : result.next === "open_pr" ? "Continue on this PR. Do not rerun."
       : "Check why it closed before publishing again."}</p>;
   }

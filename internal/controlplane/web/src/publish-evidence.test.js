@@ -39,6 +39,10 @@ test("publish recovery reads evidence automatically without sending a retry", as
   assert.deepEqual(calls, [["/api/v1/tickets/t_1/evidence", "GET"]]);
   assert.equal(document.querySelector("a")?.href, "https://github.com/owner/repo/pull/31");
   assert.match(document.body.textContent, /Do not rerun/);
+  Object.assign(evidence, { reason: "pushed_commit_conflict_pr", next: "resolve_conflict" });
+  await render("conflict");
+  assert.match(document.body.textContent, /Resolve the merge conflict on this PR. Do not rerun/);
+  assert.equal(document.querySelector("a")?.href, "https://github.com/owner/repo/pull/31");
   Object.assign(evidence, { pr: null });
   await render("malformed");
   assert.doesNotMatch(document.body.textContent, /No PR was found/);

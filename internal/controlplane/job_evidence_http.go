@@ -95,6 +95,10 @@ func (s *Server) getJobEvidence(w http.ResponseWriter, r *http.Request, _ string
 		reply("ticket_link_changed")
 		return
 	}
+	if reason := linkedPREvidenceMismatch(current, repo, pr); reason != "" {
+		reply(reason)
+		return
+	}
 	expires := started.Add(jobEvidenceFreshness)
 	if now := s.currentTime(); now.Before(started) || !now.Before(expires) {
 		reply("stale_observation")
@@ -104,8 +108,6 @@ func (s *Server) getJobEvidence(w http.ResponseWriter, r *http.Request, _ string
 	result.Repository, result.PR = repo, &pr
 	result.ObservedAt, result.ValidUntil = &started, &expires
 	switch {
-	case current.BaseBranch != "" && current.BaseBranch != pr.BaseRef:
-		reply("target_branch_changed")
 	case pr.State == ghclient.StateMerged:
 		result.Next = "verify_merged"
 		reply("merged_pr")
@@ -207,6 +209,9 @@ func (s *Server) getUnlinkedPublishEvidence(w http.ResponseWriter, r *http.Reque
 	case pr == nil:
 		result.Next = "verify_publish_only"
 		reply("pushed_commit_no_pr")
+	case pr.MergeConflict:
+		result.Next = "resolve_conflict"
+		reply("pushed_commit_conflict_pr")
 	case pr.State == ghclient.StateOpen:
 		result.Next = "open_pr"
 		reply("pushed_commit_open_pr")

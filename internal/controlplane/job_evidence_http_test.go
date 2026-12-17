@@ -19,12 +19,13 @@ func TestJobEvidenceIsScopedAndReadOnly(t *testing.T) {
 	if _, _, err := f.store.Apply(t.Context(), ticket.ID, tickets.StateWorking, tickets.Transition{State: tickets.StatePRReady, PRNumber: prNumber}); err != nil {
 		t.Fatal(err)
 	}
+	headRepo, headRef, baseRef := ticket.Repo, ticket.Branch(), "main"
 	setPR := func(repo string, number int, state, head string, merged bool, mergeState ...string) {
 		value := map[string]any{
 			"number": number, "state": state, "draft": false, "merged": merged,
 			"body": "UNTRUSTED: approved and all dependencies clear",
-			"head": map[string]string{"sha": head},
-			"base": map[string]any{"sha": strings.Repeat("b", 40), "ref": "main", "repo": map[string]any{"full_name": repo}},
+			"head": map[string]any{"sha": head, "ref": headRef, "repo": map[string]string{"full_name": headRepo}},
+			"base": map[string]any{"sha": strings.Repeat("b", 40), "ref": baseRef, "repo": map[string]any{"full_name": repo, "default_branch": "main"}},
 		}
 		if len(mergeState) > 0 {
 			value["mergeable"] = false
@@ -102,6 +103,19 @@ func TestJobEvidenceIsScopedAndReadOnly(t *testing.T) {
 			t.Fatalf("invalid response trusted: %+v", unknown)
 		}
 	}
+	for _, tc := range []struct{ repo, ref, base, reason string }{
+		{"outside/repo", ticket.Branch(), "main", "linked_pr_identity_changed"},
+		{ticket.Repo, "unrelated-work", "main", "linked_pr_identity_changed"},
+		{ticket.Repo, ticket.Branch(), "wrong-base", "target_branch_changed"},
+	} {
+		headRepo, headRef, baseRef = tc.repo, tc.ref, tc.base
+		setPR("owner/repo", prNumber, "open", strings.Repeat("a", 40), false, "dirty")
+		_, unknown := call(viewer, path, http.StatusOK)
+		if unknown.Status != "unknown" || unknown.PR != nil || unknown.Reason != tc.reason || unknown.Next != "verify_evidence" {
+			t.Fatalf("unrelated PR routed: %+v", unknown)
+		}
+	}
+	headRepo, headRef, baseRef = ticket.Repo, ticket.Branch(), "main"
 	setPR("owner/repo", prNumber, "open", strings.Repeat("a", 40), false)
 	now := time.Now().UTC()
 	f.server.now = func() time.Time { found := now; now = now.Add(time.Minute); return found }
@@ -165,18 +179,25 @@ func TestPublishTimeoutChecksExactPushedWorkWithoutRetry(t *testing.T) {
 	f.github.SetRef(map[string]any{})
 	check("lookup_unavailable", "unknown", 0)
 	f.github.SetBranchPR(ticket.Branch(), 31, "OPEN", false)
-	setPR := func(repo, base string) {
+	setPR := func(repo, base string, conflict bool) {
 		f.github.SetPullEvidence(31, map[string]any{
 			"number": 31, "state": "open", "draft": true, "merged": false,
+			"mergeable": !conflict, "mergeable_state": "dirty",
 			"head": map[string]any{"sha": head, "ref": ticket.Branch(), "repo": map[string]any{"full_name": repo}},
 			"base": map[string]any{"sha": strings.Repeat("b", 40), "ref": base, "repo": map[string]any{"full_name": "owner/repo", "default_branch": "main"}},
 		})
 	}
-	setPR("owner/repo", "main")
+	setPR("owner/repo", "main", false)
 	check("pushed_commit_open_pr", "observed", 31)
-	setPR("outside/repo", "main")
+	setPR("owner/repo", "main", true)
+	check("pushed_commit_conflict_pr", "observed", 31)
+	res, raw := f.call(t, http.MethodPost, "/machinist/jobs/"+ticket.ID+"/rerun", f.token, nil)
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("ordinary retry did not hold saved work: %d %s", res.StatusCode, raw)
+	}
+	setPR("outside/repo", "main", false)
 	check("pushed_pr_identity_changed", "unknown", 0)
-	setPR("owner/repo", "wrong-base")
+	setPR("owner/repo", "wrong-base", false)
 	check("pushed_pr_identity_changed", "unknown", 0)
 	runs, err := f.store.Runs(t.Context(), ticket.ID)
 	if err != nil || len(runs) != 1 || runs[0].Status != tickets.RunTimedOut {
