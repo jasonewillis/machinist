@@ -191,16 +191,16 @@ func TestStatsMeasureTheWayToMergeAndThePeopleItNeeded(t *testing.T) {
 		t.Fatalf("steps = %v, want %v", stats.Steps, want)
 	}
 
-	// Running the merged job again starts a new pull request, so the old one's
+	// An explicit follow-up after merge starts a new pull request, so the old one's
 	// times and touches no longer count.
 	at = clock(15, 0)
-	if _, err := store.Rerun(ctx, merged.ID, "alice"); err != nil {
+	if _, err := store.Reply(ctx, merged.ID, "alice", []Comment{{Body: "Handle this follow-up."}}); err != nil {
 		t.Fatal(err)
 	}
 	if stats, err = store.Stats(ctx, 7, ""); err != nil || stats.PRs.Opened != 1 || stats.Cycle.Merged != 0 || stats.Touches.PerPR != nil || stats.Cycle.ToMerge.Median != nil {
 		t.Fatalf("stats = %+v, err = %v", stats, err)
 	}
-	// When the rerun's new pull request merges, only the new generation's
+	// When the follow-up's pull request merges, only the new generation's
 	// touches count — the previous PR's reply is not inherited.
 	opened2 := clock(15, 10)
 	at = clock(15, 15)
@@ -219,8 +219,8 @@ func TestStatsMeasureTheWayToMergeAndThePeopleItNeeded(t *testing.T) {
 	if _, _, err := store.SetPRState(ctx, rerunTicket, PRUpdate{Number: 9, State: PRMerged, At: clock(16, 0), OpenedAt: opened2, Reviews: &Reviews{}}); err != nil {
 		t.Fatal(err)
 	}
-	if stats, err = store.Stats(ctx, 7, ""); err != nil || stats.Touches.Replies != 0 || stats.Touches.Reruns != 1 || stats.Touches.Reviews != 0 || stats.Touches.PerPR == nil || *stats.Touches.PerPR != 1 {
-		t.Fatalf("touches after rerun merge = %+v, err = %v", stats.Touches, err)
+	if stats, err = store.Stats(ctx, 7, ""); err != nil || stats.Touches.Replies != 1 || stats.Touches.Reruns != 0 || stats.Touches.Reviews != 0 || stats.Touches.PerPR == nil || *stats.Touches.PerPR != 1 {
+		t.Fatalf("touches after follow-up merge = %+v, err = %v", stats.Touches, err)
 	}
 }
 

@@ -917,14 +917,14 @@ func TestTrustedScorerBoundary_MissingOrAmbiguousInputsSkipScoring(t *testing.T)
 	}})
 	s.waitForState(t, closedJob.ID, tickets.StateDone)
 
-	// Prepare a job whose first run opened a PR, whose rerun failed, and whose
-	// PR was then merged externally (SetPRState moves StateFailed+PRMerged to
+	// Prepare a job whose first run opened a PR, whose authorized follow-up
+	// failed, and whose PR was then merged externally (SetPRState moves StateFailed+PRMerged to
 	// StateDone, but the latest agent run failed -> must skip scoring).
 	failedMergedJob, created, err := s.store.CreateTicket(t.Context(), tickets.NewTicket{
 		Source:    "api",
 		Repo:      "owner/repo",
-		Title:     "Failed rerun later merged",
-		Body:      "Rerun fails before external merge.",
+		Title:     "Failed follow-up later merged",
+		Body:      "Follow-up fails before external merge.",
 		Agent:     "default",
 		CreatedBy: "alice",
 		SourceKey: "scorer-failed-merged",
@@ -934,8 +934,8 @@ func TestTrustedScorerBoundary_MissingOrAmbiguousInputsSkipScoring(t *testing.T)
 	}
 	failedOpen := s.waitForState(t, failedMergedJob.ID, tickets.StatePRReady)
 	writeFile(t, filepath.Join(s.output, "fail-next-builder"), "1", 0o600)
-	if _, err := s.store.Rerun(t.Context(), failedMergedJob.ID, "alice"); err != nil {
-		t.Fatalf("rerun failed-merged ticket: %v", err)
+	if _, err := s.store.Reply(t.Context(), failedMergedJob.ID, "alice", []tickets.Comment{{Body: "Continue work on the open PR."}}); err != nil {
+		t.Fatalf("continue failed-merged ticket: %v", err)
 	}
 	s.waitForState(t, failedMergedJob.ID, tickets.StateFailed)
 	s.github.SetBranchPRs(failedOpen.Branch(), []map[string]any{{

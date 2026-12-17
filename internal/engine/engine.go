@@ -99,6 +99,7 @@ type Options struct {
 	// conflict. Zero disables automatic steward retries.
 	StewardRetries int
 	FindPR         PRFinder
+	VerifyLinkedPR tickets.LinkedPRVerifier
 	// PullRequests reaches one pull request on GitHub, to wait for its checks
 	// and merge it. Without it, a pull request a run hands over stays open.
 	PullRequests PullRequests
@@ -505,6 +506,32 @@ func (e *Engine) AssignWithRecoveryRefs(ctx context.Context, runnerName string, 
 		return e.assignScorer(ctx, runnerName, harnesses, probed, current)
 	}
 	cfg := e.takeConfigForTicket(claim.Ticket.ID, claim.QueuedUpdatedAt)
+	// Recheck linked work before an old or current runner receives a token or
+	// can invoke a provider. A job may have merged while it was queued.
+	linked := claim.Run.Kind == tickets.RunKindAgent && claim.Ticket.PRNumber > 0 && e.VerifyLinkedPR != nil
+	hold := func(reason string) (*runner.RunRequest, error) {
+		holdCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		err := e.Store.HoldLinkedDispatch(holdCtx, claim, reason)
+		if errors.Is(err, tickets.ErrRunNotActive) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if linked {
+		if err := tickets.VerifyLinkedRerun(ctx, claim.Ticket, e.VerifyLinkedPR); err != nil {
+			return hold(err.Error())
+		}
+		if current, err := e.Store.StillLinkedDispatch(ctx, claim); err != nil || !current {
+			return hold("The linked job changed during preflight; no work was dispatched.")
+		}
+		if err := e.Store.LinkedDispatchIntent(ctx, claim); err != nil {
+			if !errors.Is(err, tickets.ErrExistingPR) {
+				err = tickets.ErrLinkedPRUnverified
+			}
+			return hold(err.Error())
+		}
+	}
 	preset, ok := cfg.factory.Preset(claim.Ticket.Agent)
 	if !ok {
 		message := missingPresetMessage(claim.Ticket.Agent)
@@ -586,6 +613,12 @@ func (e *Engine) AssignWithRecoveryRefs(ctx context.Context, runnerName string, 
 	}
 	e.freezeScorerSnapshot(ctx, claim.Run.ID, claim.Ticket.ID, claim.Run.CheckpointRunID, cfg.factory, preset)
 	e.pinRunConfig(claim.Run.ID, cfg)
+	if linked {
+		if current, err := e.Store.StillLinkedDispatch(ctx, claim); err != nil || !current {
+			e.unpinRunConfig(claim.Run.ID)
+			return hold("The linked job changed before runner handoff; no work was dispatched.")
+		}
+	}
 	return &runner.RunRequest{
 		RunID:              claim.Run.ID,
 		TicketID:           claim.Ticket.ID,

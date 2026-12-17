@@ -59,8 +59,22 @@ case "$1 $2" in
 "pr create")
   number=$(cat "$dir/next-pr")
   echo $((number + 1)) > "$dir/next-pr"
-  while [ $# -gt 0 ]; do if [ "$1" = --body-file ]; then cp "$2" "$dir/pr-body-$number"; fi; shift; done
+  base=main
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --body-file) cp "$2" "$dir/pr-body-$number"; shift;;
+      --base) base=$2; shift;;
+    esac
+    shift
+  done
   branch=$(git branch --show-current)
+  head_sha=$(git rev-parse --verify HEAD 2>/dev/null)
+  if [ -n "$head_sha" ] && base_sha=$(git rev-parse --verify "refs/remotes/origin/$base" 2>/dev/null); then
+    repo=${MACHINIST_REPO:-owner/repo}
+    printf '{"number":%%s,"state":"open","draft":false,"merged":false,"head":{"sha":"%%s","ref":"%%s","repo":{"full_name":"%%s"}},"base":{"sha":"%%s","ref":"%%s","repo":{"full_name":"%%s","default_branch":"main"}}}\n' \
+      "$number" "$head_sha" "$branch" "$repo" "$base_sha" "$base" "$repo" > "$dir/.pull-evidence-$number.tmp"
+    mv "$dir/.pull-evidence-$number.tmp" "$dir/pull-evidence-$number"
+  fi
   printf '[{"number":%%s,"state":"OPEN","isCrossRepository":false}]' "$number" > "$dir/prlist-$(printf %%s "$branch" | tr / _)"
   cp "$dir/open-pr" "$dir/pr-$number"
   echo "https://github.com/owner/repo/pull/$number"

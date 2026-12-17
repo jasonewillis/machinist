@@ -108,6 +108,9 @@ func (s *Server) getJobEvidence(w http.ResponseWriter, r *http.Request, _ string
 	case pr.State == ghclient.StateMerged:
 		result.Next = "verify_merged"
 		reply("merged_pr")
+	case pr.MergeConflict:
+		result.Next = "resolve_conflict"
+		reply("merge_conflict")
 	case pr.State == ghclient.StateOpen && !pr.Draft:
 		result.Next = "open_pr"
 		reply("open_pr")

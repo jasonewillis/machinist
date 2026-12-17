@@ -1028,7 +1028,7 @@ func (s *Server) mcpRerunJob(r *http.Request, auth tickets.TokenAuth, raw []byte
 		return nil, errors.New("job_id is required")
 	}
 	ctx := r.Context()
-	ticket, err := s.store.Rerun(ctx, id, auth.Name)
+	ticket, err := s.store.Rerun(ctx, id, auth.Name, s.verifyLinkedPR)
 	if errors.Is(err, tickets.ErrNotFound) {
 		return nil, fmt.Errorf("job %q not found", id)
 	}

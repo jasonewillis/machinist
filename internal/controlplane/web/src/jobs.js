@@ -1,3 +1,5 @@
+import { classifyJob } from "./job-triage.js";
+
 // The UI speaks in job states, distinguishing waiting gates and pr_ready ("Needs you" or "Waiting for CI") from green Done.
 export const stateLabels = {
   queued: "Queued",
@@ -13,15 +15,24 @@ export const stateLabels = {
 // isWaitingForCI reports whether a pr_ready ticket is waiting on CI checks to
 // auto-merge rather than held for human review. A JSON-encoded ship.Watch with
 // an empty or absent hold means Machinist will merge once checks pass.
-export function isWaitingForCI(ticket) {
-  if (ticket?.state !== "pr_ready" || typeof ticket.shipping !== "string" || !ticket.shipping) return false;
+function shippingWatch(ticket) {
+  if (ticket?.state !== "pr_ready" || typeof ticket.shipping !== "string" || !ticket.shipping) return null;
   try {
     const parsed = JSON.parse(ticket.shipping);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
-    return !parsed.hold;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+        (parsed.hold !== undefined && typeof parsed.hold !== "string")) return null;
+    return parsed;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function isWaitingForCI(ticket) {
+  const watch = shippingWatch(ticket);
+  return Boolean(watch && !watch.hold && typeof watch.since === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(watch.since) &&
+    Number.isFinite(Date.parse(watch.since)) &&
+    !["closed", "merged"].includes(ticket.pr_state));
 }
 
 // jobState maps a ticket to its UI state. A working job is running once a
@@ -68,6 +79,45 @@ export function prLink(ticket) {
   return ticket?.pr_number ? `https://github.com/${ticket.repo}/pull/${ticket.pr_number}` : "";
 }
 
+// Suggestions are navigation, not permission to retry or merge. The recorded
+// PR status can be stale; the row offers a separate current evidence check.
+function reviewPRLink(ticket) {
+  if (!/^[a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+$/i.test(ticket.repo || "") ||
+      /\/\.{1,2}$/.test(ticket.repo) || !Number.isSafeInteger(ticket.pr_number) || ticket.pr_number < 1) return "";
+  return prLink(ticket);
+}
+
+export function jobNextAction(ticket, running = false) {
+  const state = jobState(ticket, running);
+  if (state === "failed") {
+    const observed = typeof ticket.pr_state === "string" ? ticket.pr_state.toUpperCase() : "";
+    const plan = classifyJob({ pr: { state: observed, number: ticket.pr_number } });
+    const url = prLink(ticket);
+    if (url && plan.state === "verify_merged") return { label: "Check merged PR", url };
+    if (url && plan.state === "open_pr") return { label: "Open existing PR", url };
+    return { label: "Investigate" };
+  }
+  if (state === "waiting") return { label: "Decide on approval gate", detail: typeof ticket.gate?.message === "string" ? ticket.gate.message.trim() : "" };
+  if (state === "waiting_for_ci") return { label: "Check CI progress", detail: "Last recorded: waiting for CI." };
+  if (state === "needs_you") {
+    const url = reviewPRLink(ticket);
+    if (!url) return { label: "Review job", detail: "No linked PR is recorded." };
+    if (ticket.pr_state === "merged") return { label: "Verify shipped change", url };
+    if (ticket.pr_state === "closed") return { label: "Check why PR closed", url };
+    const hold = shippingWatch(ticket)?.hold;
+    if (hold === "auto-merge is off")
+      return { label: "Verify PR before merging", url, detail: "Machinist recorded auto-merge as off." };
+    if (hold === "the review still asks for changes")
+      return { label: "Address requested changes", url, detail: "The review did not accept this change." };
+    if (hold?.startsWith("the review needs a person's decision") || hold?.startsWith("merge gate requires human review"))
+      return { label: "Review the hold", detail: "A human decision was recorded as required." };
+    if (ticket.merge_gate_decision === "human_review")
+      return { label: "Review recorded merge hold", detail: "The last merge gate required a person." };
+    return { label: "Check PR blocker", url, detail: "Merge readiness isn’t verified." };
+  }
+  return null;
+}
+
 // The jobs a runner holds now.
 export function runningTickets(runners = []) {
   return new Set(runningJobs(runners).keys());
@@ -94,6 +144,7 @@ export const jobSortColumns = {
   pipeline: ticket => (ticket?.pipeline || ticket?.preset || ticket?.agent || "").toLowerCase(),
   pr: ticket => (Number.isFinite(ticket?.pr_number) && ticket.pr_number > 0 ? ticket.pr_number : null),
   risk: ticket => riskRank[mergeGateRisk(ticket)?.level] ?? null,
+  next: (ticket, running) => jobNextAction(ticket, running)?.label.toLowerCase() ?? null,
   status: ticket => ticket?.state || "",
   updated: ticket => {
     const at = Date.parse(ticket?.updated_at);
@@ -101,35 +152,44 @@ export const jobSortColumns = {
   },
 };
 
-// sortJobs orders jobs by one List column. Without a column it keeps newest
-// first, the List's default. Ties fall back to newest first so the order is stable.
+const statusOrder = ["failed", "needs_you", "waiting", "waiting_for_ci", "running", "queued", "done", "cancelled"];
+
 export function sortJobs(tickets = [], column = "", direction = "asc") {
-  const read = jobSortColumns[column];
-  if (!read) return newestFirst(tickets);
-  const sign = direction === "desc" ? -1 : 1;
+  return sortJobsByColumns(tickets, [{ column, direction }]);
+}
+
+// Sort the visible page in priority order. Missing values always go last.
+export function sortJobsByColumns(tickets = [], order = [], running = new Set()) {
+  const rules = order.filter(({ column }) => Object.hasOwn(jobSortColumns, column))
+    .map(({ column, direction }) => ({
+      read: column === "status" ? ticket => {
+        const index = statusOrder.indexOf(jobState(ticket, running.has(ticket.id)));
+        return index < 0 ? null : index;
+      } : ticket => jobSortColumns[column](ticket, running.has(ticket.id)),
+      sign: direction === "desc" ? -1 : 1,
+    }));
   return newestFirst(tickets).sort((a, b) => {
-    const x = read(a);
-    const y = read(b);
-    const emptyX = x === null || x === "";
-    const emptyY = y === null || y === "";
-    if (emptyX || emptyY) return emptyX === emptyY ? 0 : emptyX ? 1 : -1;
-    return x === y ? 0 : (x < y ? -sign : sign);
+    for (const { read, sign } of rules) {
+      const x = read(a);
+      const y = read(b);
+      const emptyX = x === null || x === "";
+      const emptyY = y === null || y === "";
+      if (emptyX !== emptyY) return emptyX ? 1 : -1;
+      if (!emptyX && x !== y) return x < y ? -sign : sign;
+    }
+    return 0;
   });
 }
 
-const triageStatusOrder = ["failed", "needs_you", "waiting", "waiting_for_ci", "running", "queued", "done", "cancelled"];
-
-// Rank the displayed job status, then known risk, then updated time. Missing
-// risk and timestamps sort last within their respective groups.
-export function sortJobsForTriage(tickets = [], running = new Set()) {
-  const ranked = newestFirst(tickets).map(ticket => ({
-    ticket,
-    status: triageStatusOrder.indexOf(jobState(ticket, running.has(ticket.id))),
-    risk: jobSortColumns.risk(ticket) ?? 0,
-    updated: jobSortColumns.updated(ticket) ?? -Infinity,
-  }));
-  return ranked.sort((a, b) => a.status - b.status || b.risk - a.risk || b.updated - a.updated)
-    .map(({ ticket }) => ticket);
+export function toggleJobSort(order, column, append = false) {
+  const first = ["updated", "risk"].includes(column) ? "desc" : "asc";
+  const second = first === "asc" ? "desc" : "asc";
+  const prior = append || order.length === 1 ? order.find(entry => entry.column === column) : undefined;
+  const direction = !prior ? first : prior.direction === first ? second : null;
+  if (!append) return direction ? [{ column, direction }] : [];
+  if (!prior) return [...order, { column, direction }];
+  return direction ? order.map(entry => entry === prior ? { column, direction } : entry)
+    : order.filter(entry => entry !== prior);
 }
 
 export function formatDuration(milliseconds) {

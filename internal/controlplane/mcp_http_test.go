@@ -676,15 +676,13 @@ func TestMCPRerunJobAndGetStats(t *testing.T) {
 	runToken := f.newScopedToken(t, "grokbot", tickets.ScopeRun)
 	readToken := f.newScopedToken(t, "watcher", tickets.ScopeRead)
 
-	// Start a job on owner/repo and transition it to held pr_ready with a merge-gate verdict.
+	// Start an unlinked eligible job to exercise a permitted MCP rerun.
 	started := decodeMCPToolJSON[mcpRunJobResult](t, f.mcpTool(t, runToken, "run_job", map[string]any{
 		"repo":   "owner/repo",
 		"prompt": "Fix retry loop",
 	}))
 	if _, _, err := f.store.Apply(t.Context(), started.ID, tickets.StateWorking, tickets.Transition{
-		State:    tickets.StatePRReady,
-		PRNumber: 55,
-		Shipping: `{"hold":"human review"}`,
+		State: tickets.StateDone,
 		MergeGate: &tickets.MergeGate{
 			Decision: "human_review",
 			Risk:     "high",

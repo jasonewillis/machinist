@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { dependencyPreview } from "../../../../examples/dependency-preview/plan.mjs";
 import sampleDependencies from "../../../../examples/dependency-preview/fixture.json";
-import { triageReviewQueue } from "./job-triage.js";
+import { reviewBucket, reviewBuckets, triageReviewQueue } from "./job-triage.js";
 
 // Manual snapshots are never an authorization or a claim of current state.
 export function EvidencePreview() {
@@ -18,7 +18,10 @@ export function EvidencePreview() {
           new Set(data.reviews.map(pr => pr.number)).size !== data.reviews.length)
         throw new Error("Provide dependencies and reviews arrays with distinct, valid PR numbers.");
       const graph = dependencyPreview(data.dependencies);
-      setResult({ graph, reviews: data.reviews.map(pr => ({ ...triageReviewQueue(pr), evidence: describeEvidence(pr) })) });
+      setResult({ graph, reviews: data.reviews.map(pr => {
+        const route = triageReviewQueue(pr);
+        return { ...route, evidence: describeEvidence(pr, route.state) };
+      }) });
     } catch (err) { setError(err.message); }
   }
   return <details className="panel">
@@ -38,8 +41,14 @@ export function EvidencePreview() {
     {error && <p role="alert">{error}</p>}
     {result && <section aria-label="Manual preview results">
       <DependencyResults graph={result.graph} />
-      <h3>Needs You routing</h3>
-      <ul>{result.reviews.map(row => <li key={row.pr}>PR #{row.pr}: {row.state.replaceAll("_", " ")} — evidence: {row.evidence}</li>)}</ul>
+      <h3>Review routing</h3>
+      {reviewBuckets.map(({ key, label }) => {
+        const rows = result.reviews.filter(row => reviewBucket(row.state) === key);
+        return <section key={key} aria-label={label}>
+          <h4>{label} ({rows.length})</h4>
+          {rows.length > 0 && <ul>{rows.map(row => <li key={row.pr}>PR #{row.pr}: {reviewAction(row.state)} — evidence: {row.evidence}</li>)}</ul>}
+        </section>;
+      })}
       <p>For the offline batch approval preview, see <code>docs/approval-preview.md</code>; it cannot merge.</p>
     </section>}
   </details>;
@@ -57,7 +66,23 @@ export function DependencyResults({ graph }) {
   </>;
 }
 
-function describeEvidence(row) {
+function describeEvidence(row, state) {
   const head = /^[a-f0-9]{40}$/.test(row.head || "") ? row.head.slice(0, 8) : "unknown head";
+  if (state === "merge_candidate") return `head ${head}, base ${row.base.slice(0, 8)}; matching READY and passing required checks supplied, not verified live`;
   return `${head}; ${row.review?.head === row.head && row.review?.result === "NOT READY" ? "matching not-ready verdict supplied" : "review evidence unverified"}`;
+}
+
+
+function reviewAction(state) {
+  return ({
+    owner_decision: "Confirm the recorded decision or review cap",
+    builder_conflict: "Resolve the conflict on the existing PR",
+    builder_fix: "Address the exact-commit review findings",
+    builder_follow_up: "Continue approved work on the existing PR",
+    merge_candidate: "Merge candidate in this preview; no merge will run",
+    wait_dependency: "Wait for the prerequisite",
+    verify_merged: "Verify what shipped; don't rerun",
+    inspect_pr: "Verify PR status",
+    verify_evidence: "Verify evidence before acting",
+  })[state];
 }

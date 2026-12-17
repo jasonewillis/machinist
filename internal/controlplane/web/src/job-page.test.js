@@ -82,7 +82,7 @@ test("a run that failed before any step started says no steps ran", { timeout: 3
   assert.doesNotMatch(document.body.textContent, /Loading steps/);
 });
 
-test("pr_ready stands out as Needs you, shows Run again and Cancel, and active jobs offer Cancel only", { timeout: 30000 }, async context => {
+test("pr_ready stands out as Needs you, routes linked work, and active jobs offer Cancel only", { timeout: 30000 }, async context => {
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
   context.after(() => server.close());
   const { JobView } = await server.ssrLoadModule("/src/job-page.jsx");
@@ -117,14 +117,19 @@ test("pr_ready stands out as Needs you, shows Run again and Cancel, and active j
   assert.match(needsYou, /class="pill pill-warning"[^>]*>.*<span>Needs you<\/span><\/span>/);
   assert.match(needsYou, /data-state="held"[^>]*>.*merge.*Held/);
   assert.match(needsYou, /class="job-pr-value">.*#12<\/a> · Open <time/);
-  assert.match(needsYou, />Run again<\/button>/);
+  assert.doesNotMatch(needsYou, />Run again<\/button>/);
+  assert.match(needsYou, /Check the linked PR before starting more work/);
   assert.match(needsYou, />Cancel<\/button>/);
   assert.match(needsYou, />Delete<\/button>/);
 
   const needsYouMember = page(needsYouDetail, "member");
-  assert.match(needsYouMember, />Run again<\/button>/);
+  assert.doesNotMatch(needsYouMember, />Run again<\/button>/);
   assert.match(needsYouMember, />Cancel<\/button>/);
   assert.doesNotMatch(needsYouMember, />Delete<\/button>/);
+
+  const shipped = page({ ...needsYouDetail, ticket: { ...needsYouDetail.ticket, state: "done", pr_state: "merged" } }, "admin");
+  assert.doesNotMatch(shipped, />Run again<\/button>/);
+  assert.match(shipped, /The linked PR already merged. No rerun needed/);
 
   const needsYouViewer = page(needsYouDetail, "viewer");
   assert.doesNotMatch(needsYouViewer, />Run again<\/button>/);
@@ -147,7 +152,7 @@ test("pr_ready stands out as Needs you, shows Run again and Cancel, and active j
   });
   assert.match(heldShipping, /class="pill pill-warning"[^>]*>.*<span>Needs you<\/span><\/span>/);
   assert.match(heldShipping, /data-state="held"[^>]*>.*merge.*Held/);
-  assert.match(heldShipping, />Run again<\/button>/);
+  assert.doesNotMatch(heldShipping, />Run again<\/button>/);
   assert.match(heldShipping, />Cancel<\/button>/);
   assert.match(heldShipping, />Delete<\/button>/);
 
@@ -268,7 +273,7 @@ test("JobPage stops polling on terminal jobs and restarts polling on Run again",
   const ticketRequests = [];
   const responses = [
     { ticket: { ...ticket, state: "working" }, entries: [], runs: [{ id: "run_1", status: "running", started_at: now }] },
-    { ticket: { ...ticket, state: "done", pr_number: 12, pr_state: "merged" }, entries: [], runs: [{ id: "run_1", status: "succeeded", started_at: now, ended_at: now }] },
+    { ticket: { ...ticket, state: "done" }, entries: [], runs: [{ id: "run_1", status: "succeeded", started_at: now, ended_at: now }] },
     { ticket: { ...ticket, state: "working" }, entries: [], runs: [{ id: "run_1", status: "succeeded", started_at: now, ended_at: now }, { id: "run_2", status: "queued" }] },
   ];
   let responseIndex = 0;
@@ -305,7 +310,7 @@ test("JobPage stops polling on terminal jobs and restarts polling on Run again",
   const pollTimers = () => [...scheduled.entries()].filter(([, entry]) => entry.delay === 2000);
   assert.ok(pollTimers().length >= 1, "active job should schedule a 2s poll timer");
 
-  // Fire scheduled 2s timers; ticket transitions to terminal done+merged state.
+  // Fire scheduled 2s timers; ticket transitions to terminal unlinked done state.
   for (const [id, entry] of pollTimers()) {
     scheduled.delete(id);
     await act(async () => { await entry.fn(); });

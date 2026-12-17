@@ -41,7 +41,7 @@ func writeTicketError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, err)
 	case errors.Is(err, tickets.ErrNotFound):
 		writeError(w, http.StatusNotFound, err)
-	case errors.Is(err, tickets.ErrTicketEnded), errors.Is(err, tickets.ErrStillWorking), errors.Is(err, tickets.ErrRecoveryRequired), errors.Is(err, tickets.ErrStalePublishCheckpoint), errors.Is(err, tickets.ErrWorkflowPublishDenied), errors.Is(err, tickets.ErrNotWaiting), errors.Is(err, errGateUnresumable):
+	case errors.Is(err, tickets.ErrTicketEnded), errors.Is(err, tickets.ErrStillWorking), errors.Is(err, tickets.ErrRecoveryRequired), errors.Is(err, tickets.ErrStalePublishCheckpoint), errors.Is(err, tickets.ErrWorkflowPublishDenied), errors.Is(err, tickets.ErrNotWaiting), errors.Is(err, tickets.ErrAlreadyShipped), errors.Is(err, tickets.ErrExistingPR), errors.Is(err, tickets.ErrLinkedPRUnverified), errors.Is(err, errGateUnresumable):
 		writeError(w, http.StatusConflict, err)
 	default:
 		writeError(w, http.StatusInternalServerError, err)
@@ -574,7 +574,7 @@ func (s *Server) rerunTicketWithBody(w http.ResponseWriter, r *http.Request, id,
 			writeError(w, http.StatusBadRequest, errors.New("bulk rerun cannot resume a checkpoint"))
 			return tickets.Ticket{}, false
 		}
-		ticket, err := s.store.Rerun(r.Context(), id, tokenName)
+		ticket, err := s.store.Rerun(r.Context(), id, tokenName, s.verifyLinkedPR)
 		if err != nil {
 			writeTicketError(w, err)
 			return tickets.Ticket{}, false
@@ -597,7 +597,7 @@ func (s *Server) rerunTicketWithBody(w http.ResponseWriter, r *http.Request, id,
 			writeError(w, http.StatusBadRequest, errors.New("saved step is unavailable in the current pipeline; recovery held"))
 			return tickets.Ticket{}, false
 		}
-		ticket, err := s.store.Recover(r.Context(), id, tokenName, request.RecoveryRunID, request.FromStep, request.RecoveryNote, request.RecoveryInstruction)
+		ticket, err := s.store.Recover(r.Context(), id, tokenName, request.RecoveryRunID, request.FromStep, request.RecoveryNote, request.RecoveryInstruction, s.verifyLinkedPR)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return tickets.Ticket{}, false
@@ -606,7 +606,7 @@ func (s *Server) rerunTicketWithBody(w http.ResponseWriter, r *http.Request, id,
 	}
 	fromStep := strings.TrimSpace(request.FromStep)
 	if fromStep == "" {
-		ticket, err := s.store.Rerun(r.Context(), id, tokenName)
+		ticket, err := s.store.Rerun(r.Context(), id, tokenName, s.verifyLinkedPR)
 		if err != nil {
 			writeTicketError(w, err)
 			return tickets.Ticket{}, false
@@ -647,7 +647,7 @@ func (s *Server) rerunTicketWithBody(w http.ResponseWriter, r *http.Request, id,
 			}
 		}
 	}
-	ticket, err := s.store.RerunFromStep(r.Context(), id, tokenName, fromStep)
+	ticket, err := s.store.RerunFromStep(r.Context(), id, tokenName, fromStep, s.verifyLinkedPR)
 	if err != nil {
 		writeTicketError(w, err)
 		return tickets.Ticket{}, false
