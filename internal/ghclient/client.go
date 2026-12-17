@@ -387,6 +387,15 @@ type PRRef struct {
 // FindPR returns the open PR for a branch, or otherwise the newest. PRs from
 // forks are ignored, because anyone can name a fork's branch the same way.
 func (c *Client) FindPR(ctx context.Context, repository, branch string) (*PRRef, error) {
+	return c.findPR(ctx, repository, branch, false)
+}
+
+// FindPRForEvidence distinguishes a verified empty list from a malformed one.
+func (c *Client) FindPRForEvidence(ctx context.Context, repository, branch string) (*PRRef, error) {
+	return c.findPR(ctx, repository, branch, true)
+}
+
+func (c *Client) findPR(ctx context.Context, repository, branch string, strict bool) (*PRRef, error) {
 	if err := validRepository(repository); err != nil {
 		return nil, err
 	}
@@ -408,8 +417,14 @@ func (c *Client) FindPR(ctx context.Context, repository, branch string) (*PRRef,
 	if err := decode("find PR", output, &candidates); err != nil {
 		return nil, err
 	}
+	if strict && candidates == nil {
+		return nil, &Error{Kind: ErrorMalformed, Operation: "find PR", Detail: "missing pull request list"}
+	}
 	var found *PRRef
 	for _, candidate := range candidates {
+		if strict && (candidate.Number < 1 || (candidate.State != StateOpen && candidate.State != StateClosed && candidate.State != StateMerged)) {
+			return nil, &Error{Kind: ErrorMalformed, Operation: "find PR", Detail: "incomplete pull request list item"}
+		}
 		if candidate.IsCrossRepository {
 			continue
 		}

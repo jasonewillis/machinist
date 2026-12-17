@@ -135,6 +135,12 @@ func recoveryDecision(ctx context.Context, q querier, ticket Ticket) (Recovery, 
 	if err != nil {
 		return Recovery{}, err
 	}
+	if publishTimeoutCheckpoint(ticket, status, step, cp) {
+		return Recovery{
+			Action: "verify_published_branch", RunID: id, Step: step, Status: status,
+			Reason: "Publish timed out after saving a commit on the job branch. Check GitHub for an existing pull request or the exact pushed commit. Do not restart the build.",
+		}, nil
+	}
 	if step == "" || step == "checkout" || cp.FailedStep != step || cp.HeadSHA == "" || cp.BaseSHA == "" || cp.BaseRef == "" || (cp.HeadSHA == cp.BaseSHA && len(cp.Patch) == 0 && len(cp.Worktree) == 0) {
 		return investigate("The checkpoint has no recoverable changes or is incomplete; review and revise the job.")
 	}

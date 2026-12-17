@@ -39,12 +39,7 @@ func (s *Server) verifyLinkedPR(ctx context.Context, ticket tickets.Ticket) erro
 	if err != nil || s.linkedRerunRepo(ctx, ticket.Repo) != repo {
 		return tickets.ErrLinkedPRUnverified
 	}
-	base := ticket.BaseBranch
-	if base == "" {
-		base = pr.DefaultBranch
-	}
-	if base == "" || pr.BaseRef != base || pr.HeadRef != ticket.Branch() ||
-		(pr.HeadRepo != "" && !strings.EqualFold(pr.HeadRepo, repo)) {
+	if linkedPREvidenceMismatch(ticket, repo, pr) != "" {
 		return tickets.ErrLinkedPRUnverified
 	}
 	if pr.State == ghclient.StateMerged {
@@ -56,4 +51,23 @@ func (s *Server) verifyLinkedPR(ctx context.Context, ticket tickets.Ticket) erro
 		return tickets.ErrLinkedPRUnverified
 	}
 	return nil
+}
+
+// linkedPREvidenceMismatch keeps the dry run and the retry admission guard on
+// the same identity rules. ReadPullEvidence has already checked the PR number
+// and base repository. A deleted source repo is acceptable only for stopping
+// duplicate work on a merged PR; this never authorizes a deployment.
+func linkedPREvidenceMismatch(ticket tickets.Ticket, repo string, pr ghclient.PullEvidence) string {
+	base := ticket.BaseBranch
+	if base == "" {
+		base = pr.DefaultBranch
+	}
+	if base == "" || pr.BaseRef != base {
+		return "target_branch_changed"
+	}
+	if pr.HeadRef != ticket.Branch() ||
+		(!strings.EqualFold(pr.HeadRepo, repo) && !(pr.HeadRepo == "" && pr.State == ghclient.StateMerged)) {
+		return "linked_pr_identity_changed"
+	}
+	return ""
 }
