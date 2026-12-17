@@ -1,7 +1,7 @@
 # Engineering Spec: One next step per job
 
 * **Author:** Claude, for Jason Willis
-* **Status:** Proposed (Jason chose the scope on a question card, 2026-12-17; he has not approved this spec yet)
+* **Status:** Approved (Jason, 2026-12-17, time not recorded, question card "Approve Machinist spec" naming docs/designs/next-step-button.md; line set by Claude on his instruction)
 * **Date:** 2026-12-17
 * **Baseline:** Jason's fork `jasonewillis/machinist`, `main` at `ccf7f2c`
 
