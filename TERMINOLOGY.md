@@ -33,6 +33,13 @@ the job, the job keeps its ID and gets a new run.
 | Subagent | An agent invoked by another agent within a harness. A subagent does not automatically get a Machinist job or run ID. |
 | Child job | A separate, linked job created through a trigger step or an `on_merge:` rule. |
 
+## Jobs board
+
+- **Failed** is a separate lane from **Done**. Each terminal lane displays
+  recent jobs, with the full history in List.
+- **Next action** is a navigation hint based on the stored job record. It
+  does not mean a job or pull request is eligible to rerun or merge.
+
 ## Decisions and delivery
 
 - **Approval gate** pauses a job between steps for a person to approve or deny it.

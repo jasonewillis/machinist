@@ -1294,15 +1294,16 @@ type TicketCounts struct {
 // TicketPage is one page of tickets, with the total matching count and
 // whether more tickets follow this page.
 type TicketPage struct {
-	Tickets   []Ticket     `json:"tickets"`
-	Total     int          `json:"total"`
-	Limit     int          `json:"limit"`
-	Offset    int          `json:"offset"`
-	HasMore   bool         `json:"has_more"`
-	DoneTotal *int         `json:"done_total,omitempty"`
-	DoneLimit *int         `json:"done_limit,omitempty"`
-	Counts    TicketCounts `json:"counts"`
-	Sources   []string     `json:"sources"`
+	Tickets     []Ticket     `json:"tickets"`
+	Total       int          `json:"total"`
+	Limit       int          `json:"limit"`
+	Offset      int          `json:"offset"`
+	HasMore     bool         `json:"has_more"`
+	DoneTotal   *int         `json:"done_total,omitempty"`
+	FailedTotal *int         `json:"failed_total,omitempty"`
+	DoneLimit   *int         `json:"done_limit,omitempty"`
+	Counts      TicketCounts `json:"counts"`
+	Sources     []string     `json:"sources"`
 }
 
 const runningTicketExpr = `EXISTS(SELECT 1 FROM runs WHERE runs.ticket_id=tickets.id AND runs.status='running')`
@@ -1472,9 +1473,10 @@ func (s *Store) ListTicketsPage(ctx context.Context, filter TicketFilter) (Ticke
 }
 
 // ListBoardTickets returns every matching active (queued, running, waiting, or
-// in-review) ticket uncapped, plus at most doneLimit of the most recently
-// updated finished tickets.
-func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneLimit int) (TicketPage, error) {
+// in-review) ticket uncapped, plus one bounded page for each of the
+// Done and Failed columns when splitFailed is requested. Legacy callers still
+// receive a single bounded page of terminal jobs.
+func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneLimit int, splitFailed bool) (TicketPage, error) {
 	if doneLimit <= 0 {
 		doneLimit = DefaultBoardDoneLimit
 	}
@@ -1495,20 +1497,36 @@ func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneL
 			return err
 		}
 
-		var doneTotal int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tickets WHERE state NOT IN ('working','waiting','pr_ready') AND (`+where+`)`, args...).Scan(&doneTotal); err != nil {
+		const terminal = "state NOT IN ('working','waiting','pr_ready')"
+		var finishedTotal, failedCount int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(SUM(CASE WHEN state='failed' THEN 1 ELSE 0 END), 0) FROM tickets WHERE "+terminal+" AND ("+where+")", args...).Scan(&finishedTotal, &failedCount); err != nil {
 			return err
 		}
-
-		doneArgs := append(append([]any{}, args...), doneLimit)
-		doneRows, err := tx.QueryContext(ctx, `SELECT `+ticketColumns+` FROM tickets WHERE state NOT IN ('working','waiting','pr_ready') AND (`+where+`) ORDER BY updated_at DESC, id DESC LIMIT ?`, doneArgs...)
+		loadLane := func(predicate string) ([]Ticket, error) {
+			laneArgs := append(append([]any{}, args...), doneLimit)
+			rows, err := tx.QueryContext(ctx, "SELECT "+ticketColumns+" FROM tickets WHERE "+predicate+" AND ("+where+") ORDER BY updated_at DESC, id DESC LIMIT ?", laneArgs...)
+			if err != nil {
+				return nil, err
+			}
+			defer rows.Close()
+			return scanTickets(rows)
+		}
+		donePredicate := terminal
+		if splitFailed {
+			donePredicate += " AND state<>'failed'"
+		}
+		done, err := loadLane(donePredicate)
 		if err != nil {
 			return err
 		}
-		done, err := scanTickets(doneRows)
-		doneRows.Close()
-		if err != nil {
-			return err
+		var failed []Ticket
+		var failedTotal *int
+		if splitFailed {
+			failed, err = loadLane("state='failed'")
+			if err != nil {
+				return err
+			}
+			failedTotal = &failedCount
 		}
 
 		counts, sources, err := ticketSummary(ctx, tx, filter.Repo, filter.Source)
@@ -1516,19 +1534,21 @@ func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneL
 			return err
 		}
 
-		combined := make([]Ticket, 0, len(active)+len(done))
+		combined := make([]Ticket, 0, len(active)+len(done)+len(failed))
 		combined = append(combined, active...)
 		combined = append(combined, done...)
+		combined = append(combined, failed...)
 		page = TicketPage{
-			Tickets:   combined,
-			Total:     len(active) + doneTotal,
-			Limit:     doneLimit,
-			Offset:    0,
-			HasMore:   doneTotal > len(done),
-			DoneTotal: &doneTotal,
-			DoneLimit: &doneLimit,
-			Counts:    counts,
-			Sources:   sources,
+			Tickets:     combined,
+			Total:       len(active) + finishedTotal,
+			Limit:       doneLimit,
+			Offset:      0,
+			HasMore:     finishedTotal > len(done)+len(failed),
+			DoneTotal:   &finishedTotal,
+			FailedTotal: failedTotal,
+			DoneLimit:   &doneLimit,
+			Counts:      counts,
+			Sources:     sources,
 		}
 		return nil
 	})

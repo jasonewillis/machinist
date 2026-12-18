@@ -167,13 +167,17 @@ func TestListTicketsPaginationAndBoardView(t *testing.T) {
 	}
 
 	// Board view returns all 3 active tickets (even though older than 200 finished jobs)
-	// plus exactly 20 finished tickets, with done_total=207 and has_more=true.
-	board := getPage("?view=board")
-	if board.DoneTotal == nil || *board.DoneTotal != 207 || board.DoneLimit == nil || *board.DoneLimit != 20 || !board.HasMore {
+	// plus 20 tickets from each terminal lane, with accurate totals.
+	legacy := getPage("?view=board")
+	if legacy.FailedTotal != nil || len(legacy.Tickets) != 23 || legacy.DoneTotal == nil || *legacy.DoneTotal != 207 {
+		t.Fatalf("legacy board contract changed: %+v", legacy)
+	}
+	board := getPage("?view=board&split_failed=1")
+	if board.DoneTotal == nil || *board.DoneTotal != 207 || board.FailedTotal == nil || *board.FailedTotal != 103 || board.DoneLimit == nil || *board.DoneLimit != 20 || !board.HasMore {
 		t.Fatalf("board = done_total=%v done_limit=%v has_more=%v", board.DoneTotal, board.DoneLimit, board.HasMore)
 	}
-	if len(board.Tickets) != 23 || board.Total != 210 {
-		t.Fatalf("board len=%d total=%d, want 23 and 210", len(board.Tickets), board.Total)
+	if len(board.Tickets) != 43 || board.Total != 210 {
+		t.Fatalf("board len=%d total=%d, want 43 and 210", len(board.Tickets), board.Total)
 	}
 	seenActive := 0
 	for _, ticket := range board.Tickets {

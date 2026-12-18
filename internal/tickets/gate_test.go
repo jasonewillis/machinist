@@ -517,7 +517,7 @@ func TestWaitingTicketCountsBoardAndStatsSuccessRate(t *testing.T) {
 	}
 
 	// TicketCounts and ListBoardTickets treat waiting as active/needs_person, NOT Done.
-	page, err := store.ListBoardTickets(ctx, TicketFilter{}, 1)
+	page, err := store.ListBoardTickets(ctx, TicketFilter{}, 1, false)
 	if err != nil {
 		t.Fatal(err)
 	}

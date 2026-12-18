@@ -104,7 +104,7 @@ func (s *Server) listTickets(w http.ResponseWriter, r *http.Request, _ string) {
 			}
 			doneLimit = parsed
 		}
-		page, err := s.store.ListBoardTickets(r.Context(), filter, doneLimit)
+		page, err := s.store.ListBoardTickets(r.Context(), filter, doneLimit, query.Get("split_failed") == "1")
 		if err != nil {
 			writeTicketError(w, err)
 			return

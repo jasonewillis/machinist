@@ -7,8 +7,8 @@ import { AgentBadges } from "./agent-badge.jsx";
 import { api, SignedOutError } from "./api.js";
 import { State, relativeTime, useNow } from "./display.jsx";
 import {
-  boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, jobState, listPageSize,
-  mergeGateRisk, newestFirst, orderSources, paginationOf, quickCounts, quickFilters, runningJobs,
+  boardColumns, boardDoneLimit, boardOf, filterJobs, formatDuration, jobNextAction, jobState, listPageSize,
+  mergeGateRisk, prLink, newestFirst, orderSources, paginationOf, quickCounts, quickFilters, runningJobs,
   sourceLabel, sourcesOf, ticketsPath,
 } from "./jobs.js";
 import { PRChip } from "./pr-chip.jsx";
@@ -26,6 +26,17 @@ function savedView() {
   } catch { return "board"; }
 }
 
+function NextAction({ ticket, state }) {
+  const action = jobNextAction(ticket, state);
+  if (!action) return null;
+  const toPR = ["pr", "wait", "resolved"].includes(action.key) ? prLink(ticket) : "";
+  const href = toPR || jobHref(ticket.id);
+  return <div className="job-next-action" data-action={action.key}>
+    <a href={href} target={toPR ? "_blank" : undefined} rel={toPR ? "noreferrer" : undefined}>{action.label}</a>
+    <span>{action.reason}</span>
+  </div>;
+}
+
 function JobRow({ ticket, running }) {
   return <tr>
     <td className="job-title"><a href={jobHref(ticket.id)}>{ticket.title || ticket.id}</a></td>
@@ -34,7 +45,7 @@ function JobRow({ ticket, running }) {
     <td className="job-detail job-preset">{ticket.pipeline || ticket.preset || ticket.agent}</td>
     <td className="job-pr"><PRChip ticket={ticket} /></td>
     <td className="job-risk"><RiskBadge ticket={ticket} /></td>
-    <td><State value={jobState(ticket, running)} /></td>
+    <td><State value={jobState(ticket, running)} /><NextAction ticket={ticket} state={jobState(ticket, running)} /></td>
     <td className="job-updated"><time dateTime={ticket.updated_at}>{relativeTime(ticket.updated_at)}</time></td>
   </tr>;
 }
@@ -97,6 +108,7 @@ function JobCard({ ticket, state, showState, progress, now }) {
     </div>
     <a className="board-card-title" href={jobHref(ticket.id)}>{ticket.title || ticket.id}</a>
     {state === "running" && progress && (progress.step || progress.action) && <NowDoing job={progress} now={now} />}
+    <NextAction ticket={ticket} state={state} />
     {hasFooter && <div className="board-card-foot">
       {showState && <State value={state} />}
       {isGate && <GateBadge ticket={ticket} />}
@@ -108,24 +120,24 @@ function JobCard({ ticket, state, showState, progress, now }) {
 }
 
 // JobBoard shows the same jobs as columns, so what is waiting and what is
-// running can be read at a glance. Done is capped to the 20 most recent jobs.
-function JobBoard({ tickets, running, progress, doneTotal, onViewList }) {
+// running can be read at a glance. Done and Failed are separately bounded.
+function JobBoard({ tickets, running, progress, doneTotal, failedTotal, onViewList }) {
   const board = boardOf(tickets, running, { doneLimit: boardDoneLimit });
-  const totalDone = typeof doneTotal === "number" ? Math.max(doneTotal, board.done.length) : board.doneTotal;
-  const cappedDone = totalDone > board.done.length;
   const now = useNow(board.running.length > 0);
   return <div className="board">
     {boardColumns.map(column => {
       const cards = board[column.key];
-      const count = column.key === "done" ? totalDone : cards.length;
+      const providedTotal = column.key === "done" ? doneTotal : column.key === "failed" ? failedTotal : undefined;
+      const localTotal = column.key === "done" ? board.doneTotal : column.key === "failed" ? board.failedTotal : cards.length;
+      const count = typeof providedTotal === "number" ? Math.max(providedTotal, cards.length) : localTotal;
       return <section key={column.key} className="board-column" aria-labelledby={`board-${column.key}`}>
         <h2 id={`board-${column.key}`} className="board-column-head"><span className="board-column-name"><span className="board-dot" data-column={column.key} aria-hidden="true" />{column.label}</span><span className="board-count">{count}</span></h2>
         {cards.length
-          ? <ul className="board-cards">{cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || job.state === "waiting_for_ci"} progress={progress.get(job.ticket.id)} now={now} />)}</ul>
+          ? <ul className="board-cards">{cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || column.key === "failed" || job.state === "waiting_for_ci"} progress={progress.get(job.ticket.id)} now={now} />)}</ul>
           : <p className="board-empty">None</p>}
-        {column.key === "done" && cappedDone && <div className="board-column-foot">
-          <span className="board-column-summary">Showing {cards.length} of {totalDone}</span>
-          <button type="button" className="board-view-all" onClick={onViewList}>View all in List</button>
+        {["done", "failed"].includes(column.key) && count > cards.length && <div className="board-column-foot">
+          <span className="board-column-summary">Showing {cards.length} of {count}</span>
+          <button type="button" className="board-view-all" onClick={() => onViewList(column.key)}>{column.key === "failed" ? "View all failed jobs" : "Browse jobs in List"}</button>
         </div>}
       </section>;
     })}
@@ -153,6 +165,7 @@ function JobFilters({ counts, sources, source, quick, onSource, onQuick }) {
 const boardSkeletonCards = [
   [["92px", "86%"], ["108px", "72%"]],
   [["84px", "82%"], ["96px", "68%"]],
+  [["93px", "79%"]],
   [["100px", "78%"]],
   [["88px", "84%"], ["104px", "74%"], ["92px", "66%"]],
 ];
@@ -308,6 +321,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
             offset,
             hasMore: typeof data.has_more === "boolean" ? data.has_more : offset + list.length < total,
             doneTotal: typeof data.done_total === "number" ? data.done_total : null,
+            failedTotal: typeof data.failed_total === "number" ? data.failed_total : null,
             counts: data.counts || null,
             sources: Array.isArray(data.sources) ? data.sources : null,
           };
@@ -369,6 +383,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
   let sources;
   let boardTickets;
   let boardDoneTotal;
+  let boardFailedTotal;
   let listJobs;
   let pagination;
   let hasAnyJobs;
@@ -393,7 +408,9 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     counts = activeFetched.counts || quickCounts(activeList, source, running);
     sources = activeFetched.sources || sourcesOf(activeList);
     boardTickets = activeList;
-    boardDoneTotal = activeFetched.view === "board" ? activeFetched.doneTotal : undefined;
+    boardDoneTotal = activeFetched.view === "board" && activeFetched.failedTotal != null && activeFetched.doneTotal != null
+      ? activeFetched.doneTotal - activeFetched.failedTotal : undefined;
+    boardFailedTotal = activeFetched.view === "board" ? activeFetched.failedTotal : undefined;
     const orderedList = newestFirst(activeList);
     listJobs = activeFetched.view === "list" ? orderedList : orderedList.slice(0, pageSize);
     pagination = paginationOf({
@@ -434,7 +451,10 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     {isLoaded && <div className="page-updating" data-refreshing={showRefreshing || undefined}>
       {hasAnyJobs && shownCount === 0 && <p className="empty">No jobs match these filters. <button type="button" className="link-button" onClick={() => { changeSource(""); changeQuick(""); }}>Show all jobs</button></p>}
       {shownCount > 0 && (view === "board"
-        ? <JobBoard tickets={boardTickets} running={running} progress={progress} doneTotal={boardDoneTotal} onViewList={() => choose("list")} />
+        ? <JobBoard tickets={boardTickets} running={running} progress={progress} doneTotal={boardDoneTotal} failedTotal={boardFailedTotal} onViewList={lane => {
+          if (lane === "failed") changeQuick("failed");
+          choose("list");
+        }} />
         : <JobList jobs={listJobs} running={running} pagination={pagination} onPrev={() => goToPage(page - 1)} onNext={() => goToPage(page + 1)} />)}
     </div>}
   </div>;

@@ -230,20 +230,22 @@ a.source:hover span { text-decoration: underline; }
 
 .page-actions { display: flex; align-items: center; gap: 10px; }
 
-/* The board: 4 Linear-style columns (Queued, Running, In review, Done). */
-.board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch; gap: 12px; }
+/* Job board lanes, with a dedicated Failed lane. */
+.board { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: stretch; gap: 12px; }
 .board-column { display: flex; min-width: 0; min-height: calc(100vh - 220px); flex-direction: column; gap: 8px; border-radius: 11px; background: rgb(255 255 255 / .018); box-shadow: inset 0 0 0 1px var(--border-subtle); padding: 10px; }
 .board-column-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 4px; color: var(--muted-foreground); font-size: 12.5px; font-weight: 500; letter-spacing: -.005em; }
 .board-column-name { display: inline-flex; align-items: center; gap: 7px; }
 .board-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--faint); }
 .board-dot[data-column="running"] { background: var(--info); box-shadow: 0 0 0 3px var(--info-soft); animation: live-pulse 2s ease-in-out infinite; }
 .board-dot[data-column="needs_you"] { background: var(--warning); box-shadow: 0 0 0 3px var(--warning-soft); }
+.board-dot[data-column="failed"] { background: var(--danger); }
 .board-dot[data-column="done"] { background: var(--success); }
 .board-count { border-radius: 999px; background: var(--muted); padding: 0 7px; color: var(--faint); font-size: 11px; line-height: 18px; font-variant-numeric: tabular-nums; }
 .board-cards { display: flex; flex-direction: column; gap: 7px; margin: 0; padding: 0; list-style: none; }
 .board-card { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 8px; overflow: hidden; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); box-shadow: var(--specular), 0 1px 2px rgb(0 0 0 / .22); padding: 11px 13px; transition: border-color .14s ease, background-color .14s ease; }
 .board-card:hover { border-color: color-mix(in srgb, var(--foreground) 18%, var(--border)); background: var(--surface-raised); }
 .board-card[data-state="running"], .board-card[data-state="waiting_for_ci"] { border-color: color-mix(in srgb, var(--info) 36%, var(--border)); background: linear-gradient(180deg, color-mix(in srgb, var(--info) 6%, var(--surface)), var(--surface) 60%); }
+.board-card[data-state="failed"] { border-color: color-mix(in srgb, var(--danger) 38%, var(--border)); }
 .board-card[data-state="needs_you"], .board-card[data-state="waiting"] { border-color: color-mix(in srgb, var(--warning) 40%, var(--border)); }
 .gate-badge { display: inline-flex; flex-shrink: 0; align-items: center; gap: 5px; border-radius: 999px; background: var(--warning-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 28%, transparent); padding: 1px 8px 1px 6px; color: var(--warning); font-size: 11.5px; line-height: 17px; font-weight: 500; white-space: nowrap; }
 .preset-badge { display: inline-flex; flex-shrink: 0; align-items: center; border: 1px solid var(--border); border-radius: 6px; background: var(--muted); padding: 1px 7px; color: var(--muted-foreground); font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; line-height: 17px; white-space: nowrap; }
@@ -257,6 +259,8 @@ a.source:hover span { text-decoration: underline; }
 .board-card-now { display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; border-top: 1px solid var(--border-subtle); padding-top: 7px; font-size: 11.5px; }
 .board-card-step { color: var(--info, var(--primary)); font-weight: 500; font-variant-numeric: tabular-nums; }
 .board-card-action { overflow: hidden; color: var(--muted-foreground); font-family: var(--font-mono, ui-monospace, monospace); text-overflow: ellipsis; white-space: nowrap; }
+.job-next-action { display: grid; gap: 2px; margin-top: 3px; color: var(--muted-foreground); font-size: 11.5px; overflow-wrap: anywhere; }
+.job-next-action a { position: relative; z-index: 1; width: fit-content; color: var(--info); font-weight: 550; text-decoration: underline; text-underline-offset: 2px; }
 .board-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 2px; }
 .board-empty { margin: 0; padding: 8px 4px; color: var(--faint); font-size: 12.5px; }
 .board-column-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; border-top: 1px solid var(--border-subtle); padding: 7px 4px 2px; font-size: 12px; }
