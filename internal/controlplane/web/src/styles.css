@@ -543,9 +543,10 @@ a.source:hover span { text-decoration: underline; }
 .model-table .model-advice { min-width: 210px; text-align: left; white-space: normal; }
 .model-table .model-advice .spend-sub { display: block; margin-top: 2px; color: var(--muted-foreground); }
 @media (max-width: 600px) {
-  .model-table .model-step-cell { max-width: 70px; white-space: normal; overflow-wrap: anywhere; }
-  .model-table .model-name-col, .model-table tbody th { max-width: 105px; white-space: normal; overflow-wrap: anywhere; }
-  .model-table .model-advice { min-width: 115px; max-width: 133px; }
+  .model-table .model-step-cell { min-width: 82px; max-width: 82px; white-space: normal; overflow-wrap: anywhere; }
+  .model-table .step-tag { padding-inline: 3px; }
+  .model-table .model-name-col, .model-table tbody th { min-width: 112px; max-width: 112px; white-space: normal; overflow-wrap: anywhere; }
+  .model-table .model-advice { min-width: 121px; max-width: 121px; }
 }
 .model-table tbody tr + tr > * { border-top: 1px solid var(--border-subtle); }
 .model-cell { display: inline-flex; align-items: center; gap: 8px; }
