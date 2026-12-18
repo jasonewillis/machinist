@@ -464,6 +464,7 @@ type Check struct {
 	Name   string `json:"name"`
 	Bucket string `json:"bucket"`
 	Link   string `json:"link"`
+	State  string `json:"state"` // GitHub conclusion, for example ACTION_REQUIRED.
 }
 
 // Checks lists the checks on a pull request's head commit. A pull request
@@ -472,7 +473,7 @@ func (c *Client) Checks(ctx context.Context, repository string, number int) ([]C
 	if err := validRepository(repository); err != nil {
 		return nil, err
 	}
-	output, err := c.run(ctx, repository, "read checks", nil, "pr", "checks", strconv.Itoa(number), "--repo", repository, "--json", "name,bucket,link")
+	output, err := c.run(ctx, repository, "read checks", nil, "pr", "checks", strconv.Itoa(number), "--repo", repository, "--json", "name,bucket,link,state")
 	var checks []Check
 	if json.Unmarshal(output, &checks) == nil {
 		// gh exits 8 while checks are pending, with the list on stdout.
