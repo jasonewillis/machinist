@@ -149,6 +149,13 @@ type MonthSpend struct {
 	CostPerMergedPR *float64 `json:"cost_per_merged_pr"`
 }
 
+// RoutingSample counts completed single-agent attempts and their distinct jobs.
+type RoutingSample struct {
+	Jobs   int `json:"jobs"`
+	Passed int `json:"passed"`
+	Failed int `json:"failed"`
+}
+
 // ModelStats summarises one harness and model across the selected range.
 // When Step is non-empty, the figures cover that step only.
 type ModelStats struct {
@@ -172,6 +179,8 @@ type ModelStats struct {
 	CostUnknown    int      `json:"cost_unknown"`
 	TouchesPerPR   *float64 `json:"touches_per_pr"`
 	ReworkRate     *float64 `json:"rework_rate"`
+
+	RoutingSample *RoutingSample `json:"routing_sample,omitempty"`
 }
 
 // Stats is what the dashboard shows for the last Days days, optionally filtered
@@ -737,6 +746,10 @@ type modelAccum struct {
 	cost        float64
 	hasCost     bool
 	costUnknown int
+
+	routingJobs   map[string]struct{}
+	routingPassed int
+	routingFailed int
 }
 
 // modelStats aggregates agent stage performance by (harness, model) and by
@@ -858,7 +871,20 @@ func (s *Store) modelStats(ctx context.Context, stats *Stats, first time.Time, r
 
 		for _, pair := range unique {
 			record(get(overall, pair))
-			record(get(byStep, modelKey{step: stepName, harness: pair.harness, model: pair.model}))
+			acc := get(byStep, modelKey{step: stepName, harness: pair.harness, model: pair.model})
+			record(acc)
+			// Shared outcomes cannot establish how one route performed on its own.
+			if len(agents) == 1 && (state == RunSucceeded || state == RunFailed || state == RunTimedOut) {
+				if acc.routingJobs == nil {
+					acc.routingJobs = map[string]struct{}{}
+				}
+				acc.routingJobs[ticketID] = struct{}{}
+				if state == RunSucceeded {
+					acc.routingPassed++
+				} else {
+					acc.routingFailed++
+				}
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -881,6 +907,11 @@ func (s *Store) modelStats(ctx context.Context, stats *Stats, first time.Time, r
 			HasCost:        acc.hasCost,
 			MedianCost:     medianFloat(acc.costs),
 			CostUnknown:    acc.costUnknown,
+		}
+		if acc.key.step != "" {
+			ms.RoutingSample = &RoutingSample{
+				Jobs: len(acc.routingJobs), Passed: acc.routingPassed, Failed: acc.routingFailed,
+			}
 		}
 		if finished := acc.passed + acc.failed; finished > 0 {
 			rate := float64(acc.passed) / float64(finished)

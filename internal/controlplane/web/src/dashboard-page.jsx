@@ -11,7 +11,7 @@ import {
   autoMergeRate, availableRepos, dailyTouchTrend, dashboardEmptyState, dayLabel, doneRate, formatCostPerPR, formatCount,
   formatMedianCost, formatMillis, formatPercent, formatRatio, formatSpend, formatTokens, formatUSD,
   handsFreeDetail, handsFreeMerges, jobsDetail, linePoints, mergeGateRiskParts, mergedWindow, modelLabel, monthLabel, monthSpendOf,
-  niceMax, outcomes, plural, ranges, runsActiveDetail, runsOn, sortBySpend, sparkPoints, spendShare, statsPath, stepDays,
+  niceMax, outcomes, plural, ranges, routingAdvice, runsActiveDetail, runsOn, sortBySpend, sparkPoints, spendShare, statsPath, stepDays,
   stepSeries, tabs, touchParts, unreportedNote,
 } from "./dashboard.js";
 
@@ -312,7 +312,7 @@ function OverviewTab({ current }) {
 }
 
 function ModelsTab({ current }) {
-  const [byStep, setByStep] = useState(false);
+  const [byStep, setByStep] = useState(true);
   const [stepFilter, setStepFilter] = useState("");
   const allRows = byStep ? (current.model_steps || []) : (current.models || []);
   const stepNames = [...new Set((current.model_steps || []).map(row => row.step).filter(Boolean))];
@@ -335,15 +335,17 @@ function ModelsTab({ current }) {
       <button type="button" className="filter-chip" aria-pressed={!activeStep} onClick={() => setStepFilter("")}>All steps</button>
       {stepNames.map(step => <button key={step} type="button" className="filter-chip" aria-pressed={activeStep === step} onClick={() => setStepFilter(activeStep === step ? "" : step)}>{step}</button>)}
     </div>}
+    {byStep && <p className="spend-note">Suggestions use single-agent attempts for the selected repository and step. Task difficulty may differ, and failures can come from the runner or pipeline. Routing is unchanged.</p>}
     {rows.length ? <div className="table-scroll">
       <table>
         <thead>
           <tr>
             {byStep && <th scope="col">Step</th>}
-            <th scope="col" className="model-name-col">Harness &amp; model</th>
+            <th scope="col" className="model-name-col">Harness &amp; recorded model</th>
+            {byStep && <th scope="col" className="model-advice">Routing suggestion</th>}
             <th scope="col">Runs / steps</th>
-            <th scope="col">Pass rate</th>
-            <th scope="col">Merge rate</th>
+            <th scope="col">Step pass rate</th>
+            {!byStep && <th scope="col">PR merge rate</th>}
             <th scope="col">Median duration</th>
             <th scope="col">Median cost</th>
             <th scope="col">Total spend</th>
@@ -352,26 +354,34 @@ function ModelsTab({ current }) {
           </tr>
         </thead>
         <tbody>
-          {rows.map(row => <tr key={`${row.step || ""}:${row.harness}:${row.model}`}>
-            {byStep && <td className="model-step-cell"><span className="step-tag">{row.step}</span></td>}
-            <th scope="row"><ModelName entry={row} /></th>
-            <td>{formatCount(row.runs)} / {formatCount(row.steps)}</td>
-            <td><RateBar rate={row.pass_rate} title={`${formatCount(row.passed)} passed, ${formatCount(row.failed)} failed`} /></td>
-            <td><RateBar rate={row.merge_rate} title={row.opened_prs ? `${formatCount(row.merged_prs)} of ${plural(row.opened_prs, "opened PR")} merged` : undefined} /></td>
-            <td>{formatMillis(row.duration_millis?.median)}</td>
-            <td>{formatMedianCost(row)}</td>
-            <td><SpendCell entry={row} unit="step" /></td>
-            <td>{formatTokens(row.tokens)}</td>
-            <td>
-              <span className="spend-cell">
-                <span>{formatRatio(row.touches_per_pr)}</span>
-                {Number.isFinite(row.rework_rate) && <span className="spend-sub">{formatPercent(row.rework_rate)} rework</span>}
-              </span>
-            </td>
-          </tr>)}
+          {rows.map(row => {
+            const advice = byStep ? routingAdvice(row, current.repo) : null;
+            return <tr key={`${row.step || ""}:${row.harness}:${row.model}`}>
+              {byStep && <td className="model-step-cell"><span className="step-tag">{row.step}</span></td>}
+              <th scope="row"><ModelName entry={row} /></th>
+              {advice && <td className="model-advice">
+                <strong>{advice.label}</strong>
+                <span className="spend-sub">{advice.reason}</span>
+              </td>}
+              <td>{formatCount(row.runs)} / {formatCount(row.steps)}</td>
+              <td><RateBar rate={row.pass_rate} title={`${formatCount(row.passed)} passed, ${formatCount(row.failed)} failed`} /></td>
+              {!byStep && <td><RateBar rate={row.merge_rate} title={row.opened_prs ? `${formatCount(row.merged_prs)} of ${plural(row.opened_prs, "opened PR")} merged` : undefined} /></td>}
+              <td>{formatMillis(row.duration_millis?.median)}</td>
+              <td>{formatMedianCost(row)}</td>
+              <td><SpendCell entry={row} unit="step" /></td>
+              <td>{formatTokens(row.tokens)}</td>
+              <td>
+                <span className="spend-cell">
+                  <span>{formatRatio(row.touches_per_pr)}</span>
+                  {Number.isFinite(row.rework_rate) && <span className="spend-sub">{formatPercent(row.rework_rate)} rework</span>}
+                </span>
+              </td>
+            </tr>;
+          })}
         </tbody>
       </table>
     </div> : <p className="page-note">No model steps ran in the last {current.days} days.</p>}
+    <p className="spend-note">Model names are recorded settings. Aliases and defaults may not identify the exact version that ran.</p>
     {hasUnknown && <p className="spend-note">Some harnesses do not report USD cost; those steps show token counts and are marked unreported instead of $0.00.</p>}
   </section>;
 }

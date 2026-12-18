@@ -148,7 +148,7 @@ under **Assumptions** in the pull request.
 
 | Page | What it does |
 | --- | --- |
-| Dashboard | Three views (**Overview**, **Models**, and **Spending**) over 7, 14, or 30 days: time to merge, human touches, waiting gate count, pull requests opened and merged, success rate, run and wait times, per-harness/model comparisons, daily spend, cost per merged pull request, and tokens |
+| Dashboard | Three views (**Overview**, **Models**, and **Spending**) over 7, 14, or 30 days: time to merge, human touches, waiting gate count, pull requests opened and merged, success rate, run and wait times, per-step model routing suggestions (advisory only), daily spend, cost per merged pull request, and tokens |
 | Jobs | Every job as a 4-column board (**Queued**, **Running**, **Review**, **Done**) or paginated list, with source (`Web`, `API`, `Schedule`, `Trigger`, `GitHub`, `Linear`), repository, pipeline, pull request, state (`Waiting` with a `Gate` badge for approval gates, `Waiting for CI`, or `Needs you`), and merge-gate risk badge (`Low`, `Medium`, `High`) |
 | Automations | Saved and scheduled jobs from the database or `factory/automations/`. Create, edit, and run them on demand, as-is or with one-off prompt, harness, model, `runs_on`, or pipeline input overrides |
 | New job | Pick a repository, choose a pipeline (with fields for any declared pipeline `inputs`), write a prompt, and start a job |

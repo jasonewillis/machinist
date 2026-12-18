@@ -361,6 +361,8 @@ test("Dashboard tabs show Overview, Models (with By step & cost_unknown), Spendi
   // 2. Models tab: compares claude-opus-5-5 vs gemini-4-neon-high, cost_unknown never shows $0.00.
   await act(async () => document.querySelector("#tab-models").click());
   await eventually(() => assert.ok(document.querySelector('[role="tabpanel"]#panel-models')));
+  assert.equal([...document.querySelectorAll(".dashboard-toggle button")].find(b => b.textContent === "By step").getAttribute("aria-pressed"), "true");
+  await act(async () => [...document.querySelectorAll(".dashboard-toggle button")].find(b => b.textContent === "All steps").click());
   const modelRows = [...document.querySelectorAll("#panel-models tbody tr")];
   assert.equal(modelRows.length, 2);
   assert.match(modelRows[0].textContent, /claude-opus-5-5.*Claude Code.*5 \/ 6.*83%.*75%.*1m 30s.*\$0\.95.*\$6\.00.*120k.*1\.5.*25% rework/);
@@ -370,7 +372,7 @@ test("Dashboard tabs show Overview, Models (with By step & cost_unknown), Spendi
   // Toggle "By step" and filter to "review".
   await act(async () => [...document.querySelectorAll(".dashboard-toggle button")].find(b => b.textContent === "By step").click());
   await eventually(() => assert.equal(document.querySelectorAll("#panel-models tbody tr").length, 3));
-  assert.ok(document.querySelector("#panel-models thead th.model-name-col")?.textContent === "Harness & model");
+  assert.ok(document.querySelector("#panel-models thead th.model-name-col")?.textContent === "Harness & recorded model");
   await act(async () => [...document.querySelectorAll(".model-step-filters button")].find(b => b.textContent === "review").click());
   await eventually(() => assert.equal(document.querySelectorAll("#panel-models tbody tr").length, 1));
   assert.match(document.querySelector("#panel-models tbody tr").textContent, /review.*gemini-4-neon-high/);
@@ -577,3 +579,20 @@ async function eventually(check, attempts = 60) {
     await act(() => new Promise(resolve => setTimeout(resolve, 20)));
   }
 }
+
+test("routing advice uses only solo attempts and distinct jobs, never merge rate or unknown pricing", async () => {
+  const { routingAdvice } = await import("./dashboard.js");
+  const row = (jobs, passed, failed) => ({
+    model: "versioned-example", routing_sample: { jobs, passed, failed },
+    merge_rate: 0, pass_rate: 1, cost_unknown: 99,
+  });
+  const advice = (entry, repo = "owner/repo") => routingAdvice(entry, repo).label;
+  assert.equal(advice(row(80, 80, 0), ""), "Not enough data");
+  assert.equal(advice({ pass_rate: 1, merge_rate: 1, steps: 100 }), "Not enough data");
+  assert.equal(advice(row(1, 100, 0)), "Not enough data");
+  assert.equal(advice(row(4, 0, 4)), "Investigate");
+  assert.equal(advice(row(5, 5, 0)), "Test");
+  assert.equal(advice(row(20, 18, 2)), "Test");
+  assert.equal(advice(row(20, 19, 1)), "Use");
+  assert.equal(advice({ ...row(20, 20, 0), model: "" }), "Test");
+});
