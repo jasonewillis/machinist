@@ -96,7 +96,7 @@ func runWithStatus(t *testing.T, store *Store, ticket Ticket, status string, tra
 	if _, err := store.QueueRun(t.Context(), ticket.ID, "claude"); err != nil {
 		t.Fatal(err)
 	}
-	claim, err := store.ClaimRun(t.Context(), "runner", []string{"claude"}, time.Now().Add(time.Hour), nil)
+	claim, err := store.ClaimRunWithRecoveryRefs(t.Context(), "runner", []string{"claude"}, time.Now().Add(time.Hour), nil, true)
 	if err != nil || claim == nil {
 		t.Fatalf("claim = %v, err = %v", claim, err)
 	}
@@ -155,7 +155,7 @@ func TestStatsMeasureTheWayToMergeAndThePeopleItNeeded(t *testing.T) {
 	// never opened one.
 	at = clock(13, 0)
 	open := createTicket(t, store, "api:open")
-	runTo(t, store, open, Transition{State: StateFailed})
+	runTo(t, store, open, Transition{State: StateDone})
 	if _, err := store.Rerun(ctx, open.ID, "alice"); err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +343,8 @@ func TestStatsComparesModelsAndStepsAndFiltersByRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Repo A, Job 2: Claude implement failed, then Gemini implement succeeded and opened PR (still open).
+	// Repo A, job 2: Claude times out, then a reviewed recovery uses Gemini
+	// and opens a PR (still open). The original model failure still counts.
 	reqA2 := request("api:a2")
 	reqA2.Repo, reqA2.Agent = "owner/app", "coding"
 	tA2, _, err := store.CreateTicket(ctx, reqA2)
@@ -351,9 +352,16 @@ func TestStatsComparesModelsAndStepsAndFiltersByRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	at = at.Add(10 * time.Minute)
-	runWithStatus(t, store, tA2, RunFailed, Transition{State: StateFailed},
-		protocol.StageResult{Name: "implement", State: RunFailed, DurationMillis: 90_000, Tokens: int64Ptr(10_000), Cost: float64Ptr(0.20), Agents: claude})
-	if _, err := store.Rerun(ctx, tA2.ID, "bob"); err != nil {
+	failed := claimRun(t, store, tA2).Run
+	stages := []protocol.StageResult{{Name: "implement", State: RunFailed, DurationMillis: 90_000, Tokens: int64Ptr(10_000), Cost: float64Ptr(0.20), Agents: claude}}
+	tokens, cost := protocol.Totals(stages)
+	if _, _, err := store.CompleteRun(ctx, RunCompletion{
+		RunID: failed.ID, Status: RunTimedOut, FailedStep: "implement", Checkpoint: testCheckpoint("implement"),
+		Tokens: tokens, Cost: cost, Stages: stages,
+	}, completeTo(StateFailed)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Recover(ctx, tA2.ID, "bob", failed.ID, "implement", "Runner capacity restored.", "Finish the saved work."); err != nil {
 		t.Fatal(err)
 	}
 	at = at.Add(10 * time.Minute)

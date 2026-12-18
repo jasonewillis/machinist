@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -878,6 +879,106 @@ func TestListTicketsPageFiltersStatesCountsAndSources(t *testing.T) {
 	}
 }
 
+func TestListTicketsPageFiltersByManyReposAndScopesSummary(t *testing.T) {
+	store := openStore(t)
+	start := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	step := 0
+	store.now = func() time.Time {
+		step++
+		return start.Add(time.Duration(step) * time.Minute)
+	}
+	newIn := func(repo, origin, key string) Ticket {
+		t.Helper()
+		ticket, _, err := store.CreateTicket(t.Context(), NewTicket{Source: origin, Origin: origin, Repo: repo, Title: key, Body: "Do work", Agent: "default", CreatedBy: "alice", SourceKey: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ticket
+	}
+	a := newIn("acme/a", "web", "a:1")
+	b := newIn("acme/b", "github", "b:1")
+	c := newIn("acme/c", "linear", "c:1")
+	bFailed := newIn("acme/b", "web", "b:2")
+	if _, _, err := store.Apply(t.Context(), bFailed.ID, StateWorking, Transition{State: StateFailed}); err != nil {
+		t.Fatal(err)
+	}
+	cFailed := newIn("acme/c", "linear", "c:2")
+	if _, _, err := store.Apply(t.Context(), cFailed.ID, StateWorking, Transition{State: StateFailed}); err != nil {
+		t.Fatal(err)
+	}
+
+	ids := func(page TicketPage) map[string]bool {
+		got := map[string]bool{}
+		for _, ticket := range page.Tickets {
+			got[ticket.ID] = true
+		}
+		return got
+	}
+	allRepos := []string{"acme/a", "acme/b", "acme/c"}
+
+	all, err := store.ListTicketsPage(t.Context(), TicketFilter{})
+	if err != nil || all.Total != 5 || !reflect.DeepEqual(all.Repos, allRepos) {
+		t.Fatalf("all = total %d repos %v err %v", all.Total, all.Repos, err)
+	}
+
+	// Two repos: only their jobs, counts and sources scoped, repos list unscoped.
+	two, err := store.ListTicketsPage(t.Context(), TicketFilter{Repos: []string{"acme/b", "acme/c"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(two); two.Total != 4 || got[a.ID] || !got[b.ID] || !got[c.ID] {
+		t.Fatalf("two repos = %+v", two.Tickets)
+	}
+	wantCounts := TicketCounts{Queued: 2, Failed: 2}
+	if two.Counts != wantCounts || !reflect.DeepEqual(two.Sources, []string{"github", "linear", "web"}) || !reflect.DeepEqual(two.Repos, allRepos) {
+		t.Fatalf("two repos summary = %+v sources %v repos %v", two.Counts, two.Sources, two.Repos)
+	}
+
+	// Repos AND state AND source.
+	failed, err := store.ListTicketsPage(t.Context(), TicketFilter{Repos: []string{"acme/b", "acme/c"}, States: []string{StateFailed}})
+	if err != nil || failed.Total != 2 || failed.Counts != wantCounts {
+		t.Fatalf("failed = total %d counts %+v err %v", failed.Total, failed.Counts, err)
+	}
+	web, err := store.ListTicketsPage(t.Context(), TicketFilter{Repos: []string{"acme/a", "acme/b"}, Source: "web"})
+	if err != nil || web.Total != 2 || !reflect.DeepEqual(web.Sources, []string{"github", "web"}) {
+		t.Fatalf("web = total %d sources %v err %v", web.Total, web.Sources, err)
+	}
+
+	// A single Repo behaves as before, and combines with Repos without duplicates.
+	single, err := store.ListTicketsPage(t.Context(), TicketFilter{Repo: "acme/a"})
+	if err != nil || single.Total != 1 || !ids(single)[a.ID] || !reflect.DeepEqual(single.Sources, []string{"web"}) {
+		t.Fatalf("single = %+v err %v", single, err)
+	}
+	merged, err := store.ListTicketsPage(t.Context(), TicketFilter{Repo: "acme/a", Repos: []string{"acme/a", "acme/b"}})
+	if err != nil || merged.Total != 3 {
+		t.Fatalf("merged = total %d err %v", merged.Total, err)
+	}
+
+	// Blank entries are ignored, so they do not filter everything out.
+	blank, err := store.ListTicketsPage(t.Context(), TicketFilter{Repos: []string{"", "  "}})
+	if err != nil || blank.Total != 5 {
+		t.Fatalf("blank = total %d err %v", blank.Total, err)
+	}
+
+	// Odd characters are bound as values, never interpreted as SQL.
+	odd, err := store.ListTicketsPage(t.Context(), TicketFilter{Repos: []string{"x' OR '1'='1", "100%/_repo", `a"b;--`}})
+	if err != nil || odd.Total != 0 || odd.Tickets == nil || len(odd.Repos) != 3 {
+		t.Fatalf("odd = total %d repos %v err %v", odd.Total, odd.Repos, err)
+	}
+
+	// The board view applies the same repo scoping and reports every repo.
+	board, err := store.ListBoardTickets(t.Context(), TicketFilter{Repos: []string{"acme/a", "acme/c"}}, 20)
+	if err != nil || board.Total != 3 || board.Counts != (TicketCounts{Queued: 2, Failed: 1}) || !reflect.DeepEqual(board.Repos, allRepos) {
+		t.Fatalf("board = total %d counts %+v repos %v err %v", board.Total, board.Counts, board.Repos, err)
+	}
+
+	// No jobs at all gives an empty, non-nil repos list.
+	empty, err := openStore(t).ListTicketsPage(t.Context(), TicketFilter{})
+	if err != nil || empty.Repos == nil || len(empty.Repos) != 0 {
+		t.Fatalf("empty repos = %#v err %v", empty.Repos, err)
+	}
+}
+
 func TestListBoardTicketsCapsDoneTo20AndKeepsActiveUncapped(t *testing.T) {
 	store := openStore(t)
 	start := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
@@ -911,7 +1012,7 @@ func TestListBoardTicketsCapsDoneTo20AndKeepsActiveUncapped(t *testing.T) {
 		ticket := createTicket(t, store, fmt.Sprintf("api:done:%d", i))
 		state := StateDone
 		if i%3 == 1 {
-			state = StateFailed
+			state = StateCancelled
 		} else if i%3 == 2 {
 			state = StateCancelled
 		}
@@ -1051,7 +1152,7 @@ func TestRerunReopensAnEndedTicket(t *testing.T) {
 	if _, err := store.Rerun(t.Context(), ticket.ID, "alice"); err != ErrStillWorking {
 		t.Fatalf("working: err = %v", err)
 	}
-	if _, _, err := store.Apply(t.Context(), ticket.ID, StateWorking, Transition{State: StateFailed}); err != nil {
+	if _, _, err := store.Apply(t.Context(), ticket.ID, StateWorking, Transition{State: StateDone}); err != nil {
 		t.Fatal(err)
 	}
 	again, err := store.Rerun(t.Context(), ticket.ID, "alice")
@@ -1221,10 +1322,10 @@ func TestReplyAfterAMergeForgetsTheMergedPullRequest(t *testing.T) {
 	if again.PRNumber != 0 || again.MergedAt != nil || again.PRState != "" || again.PreviousPRNumber != 7 {
 		t.Fatalf("stale pull request: number = %d, previous = %d, merged_at = %v, state = %q", again.PRNumber, again.PreviousPRNumber, again.MergedAt, again.PRState)
 	}
-	// A subsequent rerun after failing with no PR preserves PreviousPRNumber.
+	// A subsequent rerun after completing with no PR preserves PreviousPRNumber.
 	second := claimRun(t, store, again).Run
-	if _, _, err := store.CompleteRun(t.Context(), RunCompletion{RunID: second.ID, Status: RunFailed}, func(Ticket, string) Transition {
-		return Transition{State: StateFailed, Message: "boom"}
+	if _, _, err := store.CompleteRun(t.Context(), RunCompletion{RunID: second.ID, Status: RunSucceeded}, func(Ticket, string) Transition {
+		return Transition{State: StateDone}
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1403,7 +1504,7 @@ func TestDeleteTicketRemovesAllRelatedRows(t *testing.T) {
 		}
 		completion := RunCompletion{
 			RunID:      claim.Run.ID,
-			Status:     RunFailed,
+			Status:     RunTimedOut,
 			FailedStep: "work",
 			Stages:     []protocol.StageResult{{Name: "work", Kind: "step", State: RunFailed, DurationMillis: 100}},
 			Patch:      []byte("diff --git a/a b/a\n"),
@@ -1411,6 +1512,7 @@ func TestDeleteTicketRemovesAllRelatedRows(t *testing.T) {
 				FailedStep:   "work",
 				HeadSHA:      "abc123",
 				BaseRef:      "main",
+				BaseSHA:      "base123",
 				Patch:        []byte("patch"),
 				ControlFiles: map[string]string{"note.txt": "hi"},
 			},
@@ -1418,9 +1520,9 @@ func TestDeleteTicketRemovesAllRelatedRows(t *testing.T) {
 		if _, _, err := store.CompleteRun(ctx, completion, completeTo(StateFailed)); err != nil {
 			t.Fatalf("CompleteRun: %v", err)
 		}
-		// Rerun once to record a human touch, then settle into finalState.
-		if _, err := store.Rerun(ctx, ticket.ID, "alice"); err != nil {
-			t.Fatalf("Rerun: %v", err)
+		// Record one reviewed recovery touch, then settle into finalState.
+		if _, err := store.Recover(ctx, ticket.ID, "alice", claim.Run.ID, "work", "Runner capacity restored.", "Finish the saved work."); err != nil {
+			t.Fatalf("Recover: %v", err)
 		}
 		checkpointRunID := claim.Run.ID
 		if finalState == StateCancelled {
@@ -1428,7 +1530,13 @@ func TestDeleteTicketRemovesAllRelatedRows(t *testing.T) {
 				t.Fatalf("Cancel: %v", err)
 			}
 		} else {
-			claim2 := claimRun(t, store, ticket)
+			if _, err := store.QueueRun(ctx, ticket.ID, "claude"); err != nil {
+				t.Fatal(err)
+			}
+			claim2, err := store.ClaimRunWithRecoveryRefs(ctx, "runner-1", []string{"claude"}, time.Now().Add(time.Minute), nil, true)
+			if err != nil || claim2 == nil {
+				t.Fatalf("recovery claim = (%+v, %v)", claim2, err)
+			}
 			if finalState == StateFailed {
 				checkpointRunID = claim2.Run.ID
 				if _, _, err := store.CompleteRun(ctx, RunCompletion{
@@ -1701,19 +1809,24 @@ func TestIssueContentionOnRerunAndReplyReturnsErrStillWorking(t *testing.T) {
 					t.Fatalf("Reply recorded source key despite ErrStillWorking: err = %v", err)
 				}
 
-				// Once the contending ticket ends, rerunning or replying succeeds again.
+				// Clearing contention alone must not authorize a failed restart.
 				if _, _, err := store.Apply(ctx, second.ID, activeState, Transition{State: StateDone}); err != nil {
 					t.Fatal(err)
 				}
 				if endedState == StateFailed {
-					resumed, err := store.RerunFromStep(ctx, first.ID, "alice", "review")
-					if err != nil || resumed.State != StateWorking {
-						t.Fatalf("RerunFromStep after contention cleared = (%+v, %v)", resumed, err)
+					for _, op := range []func() (Ticket, error){
+						func() (Ticket, error) { return store.Rerun(ctx, first.ID, "alice") },
+						func() (Ticket, error) { return store.RerunFromStep(ctx, first.ID, "alice", "review") },
+						func() (Ticket, error) {
+							return store.Reply(ctx, first.ID, "alice", []Comment{{Body: "Please try again", Key: replyKey}})
+						},
+					} {
+						if _, err := op(); !errors.Is(err, ErrRecoveryRequired) {
+							t.Fatalf("failed job restarted after contention cleared: %v", err)
+						}
 					}
-					// End again and verify Reply also succeeds.
-					if _, _, err := store.Apply(ctx, first.ID, StateWorking, Transition{State: StateFailed}); err != nil {
-						t.Fatal(err)
-					}
+					assertUnchanged(t, "failed recovery refusal")
+					return
 				}
 				replied, err := store.Reply(ctx, first.ID, "alice", []Comment{{Body: "Please try again", Key: replyKey}})
 				if err != nil || replied.State != StateWorking {
@@ -1736,7 +1849,7 @@ func TestIssueContentionOnRerunAndReplyReturnsErrStillWorking(t *testing.T) {
 		if err != nil || !created {
 			t.Fatalf("create first: created=%v err=%v", created, err)
 		}
-		if _, _, err := store.Apply(ctx, first.ID, StateWorking, Transition{State: StateFailed}); err != nil {
+		if _, _, err := store.Apply(ctx, first.ID, StateWorking, Transition{State: StateDone}); err != nil {
 			t.Fatal(err)
 		}
 

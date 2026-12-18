@@ -216,9 +216,9 @@ func TestWatchingAPullRequest(t *testing.T) {
 		t.Fatalf("pr = %+v, err = %v", pr, err)
 	}
 	// gh exits 8 while checks are pending, and still prints them.
-	github.SetChecks([]map[string]string{{"name": "test", "bucket": "pending", "link": "https://ci/1"}})
+	github.SetChecks([]map[string]string{{"name": "test", "bucket": "pending", "link": "https://ci/1", "state": "IN_PROGRESS"}})
 	checks, err := client.Checks(ctx, "owner/repo", 7)
-	if err != nil || len(checks) != 1 || checks[0] != (Check{Name: "test", Bucket: "pending", Link: "https://ci/1"}) {
+	if err != nil || len(checks) != 1 || checks[0] != (Check{Name: "test", Bucket: "pending", Link: "https://ci/1", State: "IN_PROGRESS"}) {
 		t.Fatalf("checks = %+v, err = %v", checks, err)
 	}
 	github.SetNoChecks()
@@ -241,8 +241,8 @@ func TestWatchingAPullRequest(t *testing.T) {
 	}
 	want := []string{
 		"pr view 7 --repo owner/repo --json number,url,state,mergeStateStatus,headRefOid",
-		"pr checks 7 --repo owner/repo --json name,bucket,link",
-		"pr checks 7 --repo owner/repo --json name,bucket,link",
+		"pr checks 7 --repo owner/repo --json name,bucket,link,state",
+		"pr checks 7 --repo owner/repo --json name,bucket,link,state",
 		"pr update-branch 7 --repo owner/repo",
 		"api --method GET repos/owner/repo",
 		"pr merge 7 --repo owner/repo --merge --delete-branch --match-head-commit sha1",
@@ -396,5 +396,45 @@ func TestCommunityRepository(t *testing.T) {
 		if err := validRepository(repo); (err == nil) != (repo == "owner/.github") {
 			t.Errorf("%q: %v", repo, err)
 		}
+	}
+}
+
+func TestCommitReadsParentsAndFilePatches(t *testing.T) {
+	gh := fakegh.Install(t, "bot")
+	client := New()
+
+	sha := "0123456789abcdef0123456789abcdef01234567"
+	parent := "fedcba9876543210fedcba9876543210fedcba98"
+	gh.SetCommit(sha, map[string]any{
+		"sha":     strings.ToUpper(sha),
+		"parents": []map[string]string{{"sha": strings.ToUpper(parent)}},
+		"files": []map[string]any{
+			{
+				"filename":  "a.go",
+				"status":    "modified",
+				"additions": 1,
+				"deletions": 0,
+				"changes":   1,
+				"patch":     "@@ -1 +1,2 @@\n package a\n+// added",
+			},
+		},
+	})
+
+	commit, err := client.Commit(t.Context(), "owner/repo", strings.ToUpper(sha))
+	if err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+	if commit.SHA != sha || len(commit.Parents) != 1 || commit.Parents[0].SHA != parent {
+		t.Fatalf("commit = %+v", commit)
+	}
+	if len(commit.Files) != 1 || commit.Files[0].Filename != "a.go" || !strings.Contains(commit.Files[0].Patch, "+// added") {
+		t.Fatalf("files = %+v", commit.Files)
+	}
+
+	if _, err := client.Commit(t.Context(), "owner/repo", "not-a-sha"); err == nil {
+		t.Fatal("expected error for invalid SHA")
+	}
+	if _, err := client.Commit(t.Context(), "owner/repo", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); !IsNotFound(err) {
+		t.Fatalf("missing commit error = %v, want NotFound", err)
 	}
 }

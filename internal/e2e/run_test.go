@@ -765,6 +765,25 @@ func TestARejectedPushFailsTheJob(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(string(patch), "Subject: [PATCH] Use Postgres") || !strings.Contains(string(patch), "+postgres") {
 		t.Fatalf("status = %d, patch:\n%s", status, patch)
 	}
+	for _, request := range []map[string]string{{}, {"from_step": "publish"}} {
+		status, body := s.call(t, http.MethodPost, "/api/v1/tickets/"+ticket.ID+"/rerun", request)
+		if status != http.StatusConflict || !strings.Contains(string(body), "individual recovery review") {
+			t.Fatalf("rerun %+v = %d: %s", request, status, body)
+		}
+	}
+	status, body := s.call(t, http.MethodGet, "/api/v1/tickets/"+ticket.ID, nil)
+	var detail struct {
+		Recovery tickets.Recovery `json:"recovery"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &detail) != nil ||
+		detail.Recovery.Action != "hold" || detail.Recovery.Eligible || !strings.Contains(detail.Recovery.Reason, "authorized maintainer") {
+		t.Fatalf("recovery plan for workflow denial: %d %s", status, body)
+	}
+
+	if got, err := s.store.Runs(t.Context(), ticket.ID); err != nil || len(got) != 1 {
+		t.Fatalf("refused rerun changed the run history: %+v, err = %v", got, err)
+	}
+
 	// The patch applies to the base branch with git am, which is the advice.
 	clone := t.TempDir()
 	git(t, clone, "clone", "--quiet", s.remote, ".")

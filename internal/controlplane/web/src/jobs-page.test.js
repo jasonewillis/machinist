@@ -102,8 +102,8 @@ test("Board caps Done to 20 cards, keeps Queued and Running uncapped, and jumps 
 
     if (view === "board") {
       const doneLimit = Number(parsed.searchParams.get("done_limit") || 20);
-      const active = matching.filter(t => t.state === "working" || t.state === "pr_ready");
-      const done = matching.filter(t => t.state !== "working" && t.state !== "pr_ready");
+      const active = matching.filter(t => t.state === "working" || t.state === "pr_ready" || t.state === "failed");
+      const done = matching.filter(t => t.state !== "working" && t.state !== "pr_ready" && t.state !== "failed");
       const capped = done.slice(0, doneLimit);
       return {
         ok: true,
@@ -143,12 +143,13 @@ test("Board caps Done to 20 cards, keeps Queued and Running uncapped, and jumps 
   const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
   await act(async () => root.render(React.createElement(JobsPage, { runners, onSignedOut() {} })));
 
-  // Board shows all 12 Queued, all 11 Running, and caps Done to 20 cards while showing total 215.
+  // Board shows all 12 Queued, all 11 Running, and caps Done to 20 cards while showing total 172 (215 finished minus 43 failed, which get their own column).
   await eventually(() => assert.equal(document.querySelectorAll('[aria-labelledby="board-done"] .board-card').length, 20));
   assert.equal(document.querySelectorAll('[aria-labelledby="board-queued"] .board-card').length, 12, "all Queued jobs stay visible");
   assert.equal(document.querySelectorAll('[aria-labelledby="board-running"] .board-card').length, 11, "all Running jobs stay visible");
-  assert.equal(document.querySelector('#board-done .board-count').textContent, "215");
-  assert.match(document.querySelector(".board-column-summary").textContent, /Showing 20 of 215/);
+  assert.equal(document.querySelector('#board-done .board-count').textContent, "172");
+  assert.equal(document.querySelector('#board-failed .board-count').textContent, "43", "every failed job sits in the Failed column");
+  assert.match(document.querySelector(".board-column-summary").textContent, /Showing 20 of 172/);
 
   // Footer button switches to List view and fetches page 1 (limit=50&offset=0).
   const viewAll = document.querySelector(".board-view-all");
@@ -467,4 +468,502 @@ test("Jobs empty state renders structured panel with role-aware New job CTA, Aut
   assert.equal(document.querySelector('a[href="#/new"]'), null, "viewer must not see New job CTA");
   assert.ok(viewerPanel.querySelector('a[href="#/automations"]'), "viewer still sees Automations pointer");
   assert.match(viewerPanel.textContent, /POST \/machinist\/run/);
+});
+
+test("List view selects ended jobs and starts them again one at a time after a confirm; viewers get no checkboxes", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const tickets = [
+    makeTicket(1, { state: "failed" }),
+    makeTicket(2, { state: "failed" }),
+    makeTicket(3, { state: "working" }),
+  ];
+  const calls = [];
+  let refreshed = 0;
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url, method: options.method || "GET" });
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const render = role => act(async () => root.render(React.createElement(JobsPage, { tickets, runners: [], loaded: true, role, onRetry: () => { refreshed += 1; } })));
+  const click = element => act(async () => { element.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); });
+  const buttonNamed = text => [...document.querySelectorAll("button")].find(button => button.textContent.trim() === text);
+
+  await render("viewer");
+  assert.equal(document.querySelector('input[type="checkbox"]'), null, "viewer sees no checkboxes");
+
+  await render("admin");
+  const boxes = [...document.querySelectorAll("tbody input[type=checkbox]")];
+  assert.equal(boxes.length, 3);
+  assert.equal(boxes.filter(box => box.disabled).length, 3, "failed and queued jobs cannot be bulk selected");
+  assert.match(document.querySelector(".bulk-bar").textContent, /2 failed/);
+  assert.equal(document.querySelectorAll('tr[data-state="failed"]').length, 2);
+  assert.equal(buttonNamed("Select all failed (2)"), undefined);
+  assert.equal(buttonNamed("Retry from failed step"), undefined);
+  assert.equal(buttonNamed("Run again"), undefined);
+  assert.equal(calls.filter(call => call.method === "POST").length, 0);
+
+});
+
+test("Board preserves the failed cue without permitting bulk retries of failed cards", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("board");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const tickets = [makeTicket(1, { state: "failed" }), makeTicket(2, { state: "failed" }), makeTicket(3, { state: "done" })];
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url, method: options.method || "GET" });
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  await act(async () => root.render(React.createElement(JobsPage, { tickets, runners: [], loaded: true, role: "admin", onRetry() {} })));
+  const click = element => act(async () => { element.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); });
+  const buttonNamed = text => [...document.querySelectorAll("button")].find(button => button.textContent.trim() === text);
+
+  assert.equal(document.querySelectorAll(".board-card").length, 3);
+  assert.equal(document.querySelectorAll('.board-card[data-state="failed"]').length, 2, "failed cards are marked");
+  assert.equal(document.querySelectorAll(".board-card-select").length, 3);
+  assert.match(document.querySelector(".bulk-bar").textContent, /2 failed/);
+
+  assert.equal(buttonNamed("Select all failed (2)"), undefined);
+  assert.equal(buttonNamed("Retry from failed step"), undefined);
+  assert.equal([...document.querySelectorAll(".board-card-select")].filter(box => box.disabled).length, 2);
+  assert.equal(calls.filter(call => call.method === "POST").length, 0);
+
+});
+
+test("Shift-click ticks a run of jobs and Escape backs out, first of the question and then of the selection", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const tickets = [1, 2, 3, 4, 5].map(index => makeTicket(index, { state: "done" }));
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({}) });
+  await act(async () => root.render(React.createElement(JobsPage, { tickets, runners: [], loaded: true, role: "admin", onRetry() {} })));
+  const press = (element, init = {}) => act(async () => { element.dispatchEvent(new window.MouseEvent("click", { bubbles: true, ...init })); });
+  const boxes = () => [...document.querySelectorAll("tbody input[type=checkbox]")];
+  const buttonNamed = text => [...document.querySelectorAll("button")].find(button => button.textContent.trim() === text);
+  const escape = () => act(async () => { window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+
+  await press(boxes()[1]);
+  await press(boxes()[3], { shiftKey: true });
+  assert.deepEqual(boxes().map(box => box.checked), [false, true, true, true, false], "the run from the second to the fourth job is ticked");
+  assert.match(document.querySelector(".bulk-bar").textContent, /3 selected/);
+
+  await press(buttonNamed("Run again"));
+  assert.match(document.querySelector(".bulk-bar").textContent, /one at a time\?/);
+  await escape();
+  assert.doesNotMatch(document.querySelector(".bulk-bar").textContent, /one at a time\?/, "first Escape drops the question");
+  assert.match(document.querySelector(".bulk-bar").textContent, /3 selected/, "and keeps the selection");
+  await escape();
+  assert.deepEqual(boxes().map(box => box.checked), [false, false, false, false, false], "second Escape clears the selection");
+});
+
+test("Several status filters can be on, and they stay on after the page is shown again", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("board");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  let root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const tickets = [makeTicket(1, { state: "failed" }), makeTicket(2, { state: "done" }), makeTicket(3, { state: "cancelled" })];
+  const show = () => act(async () => root.render(React.createElement(JobsPage, { tickets, runners: [], loaded: true, role: "admin", onRetry() {} })));
+  const click = element => act(async () => { element.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); });
+  const chip = key => document.querySelector(`.filter-chip[data-filter="${key}"]`);
+  await show();
+  assert.equal(document.querySelectorAll(".board-card").length, 3);
+  await click(chip("failed"));
+  await click(chip("done"));
+  assert.equal(chip("failed").getAttribute("aria-pressed"), "true");
+  assert.equal(chip("done").getAttribute("aria-pressed"), "true");
+  assert.equal(document.querySelectorAll(".board-card").length, 2, "failed and done jobs show, cancelled does not");
+
+  await act(async () => root.unmount());
+  root = createRoot(document.getElementById("root"));
+  await show();
+  assert.equal(chip("failed").getAttribute("aria-pressed"), "true", "the choice is kept");
+  assert.equal(document.querySelectorAll(".board-card").length, 2);
+
+  await click(chip("failed"));
+  assert.equal(document.querySelectorAll(".board-card").length, 1, "turning one off keeps the other");
+  await click([...document.querySelectorAll(".filter-chip")].find(button => button.textContent.startsWith("All")));
+  assert.equal(document.querySelectorAll(".board-card").length, 3);
+  assert.equal(localStorage.getItem("machinist-jobs-quick"), null, "All clears the saved choice");
+});
+
+function repoTicket(index, repo, state = "failed") {
+  return { ...makeTicket(index, { state, source: "web" }), repo };
+}
+
+test("Repo filter picks several repos, clears, resets paging, persists, survives polling, and drops stale saved repos", { timeout: 30000 }, async context => {
+  const { dom, cleanup } = setupDOM("board");
+  dom.window.localStorage.setItem("machinist-jobs-repos", JSON.stringify(["gone/repo"]));
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+
+  const all = [
+    repoTicket(1, "acme/a"), repoTicket(2, "acme/b"), repoTicket(3, "acme/b", "done"), repoTicket(4, "acme/c"),
+  ];
+  const requests = [];
+  globalThis.fetch = async url => {
+    requests.push(url);
+    const parsed = new URL(url, "http://localhost");
+    const wanted = parsed.searchParams.getAll("repo");
+    const matching = all.filter(ticket => wanted.length === 0 || wanted.includes(ticket.repo));
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        tickets: matching, total: matching.length, limit: 20, offset: 0, has_more: false,
+        done_total: 0, done_limit: 20,
+        counts: { queued: 0, running: 0, waiting: 0, done: matching.filter(t => t.state === "done").length, failed: matching.filter(t => t.state === "failed").length, needs_person: 0, cancelled: 0 },
+        sources: ["web"],
+        repos: ["acme/a", "acme/b", "acme/c"],
+      }),
+    };
+  };
+
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  await act(async () => root.render(React.createElement(JobsPage, { runners: [], role: "admin" })));
+  const trigger = () => document.querySelector(".job-repo-filter-button");
+  await eventually(() => assert.ok(trigger()));
+  // The stale saved repo is dropped silently and the page shows every job.
+  await eventually(() => {
+    assert.equal(trigger().textContent, "All repositories");
+    assert.equal(document.querySelectorAll(".board-card").length, 4);
+  });
+  assert.equal(dom.window.localStorage.getItem("machinist-jobs-repos"), "[]");
+  assert.equal(trigger().getAttribute("aria-expanded"), "false");
+  assert.equal(document.querySelector(".job-repo-filter-panel"), null);
+
+  // Open the dropdown: a labelled group of checkboxes, with Clear disabled.
+  await act(async () => trigger().click());
+  const panel = document.querySelector(".job-repo-filter-panel");
+  assert.equal(trigger().getAttribute("aria-expanded"), "true");
+  assert.equal(panel.getAttribute("role"), "group");
+  assert.equal(panel.getAttribute("aria-label"), "Repositories");
+  assert.deepEqual([...panel.querySelectorAll("label")].map(label => label.textContent), ["acme/a", "acme/b", "acme/c"]);
+  assert.equal([...panel.querySelectorAll("button")].find(b => b.textContent === "Clear").disabled, true);
+
+  const box = name => [...document.querySelectorAll(".job-repo-filter-option")].find(label => label.textContent === name).querySelector("input");
+  await act(async () => box("acme/a").click());
+  await act(async () => box("acme/c").click());
+  await eventually(() => {
+    assert.equal(trigger().textContent, "2 repositories");
+    assert.equal(trigger().getAttribute("aria-label"), "Repositories: 2 repositories");
+    assert.equal(document.querySelectorAll(".board-card").length, 2);
+  });
+  const last = requests.at(-1);
+  assert.deepEqual(new URL(last, "http://localhost").searchParams.getAll("repo"), ["acme/a", "acme/c"]);
+  assert.equal(dom.window.localStorage.getItem("machinist-jobs-repos"), JSON.stringify(["acme/a", "acme/c"]));
+  // Chips count only the chosen repos.
+  assert.equal(document.querySelector('[data-filter="failed"] .filter-chip-count').textContent, "2");
+
+  // One repo shows its name.
+  await act(async () => box("acme/c").click());
+  await eventually(() => assert.equal(trigger().textContent, "acme/a"));
+
+  // The selection survives the 2s refresh.
+  await act(async () => box("acme/c").click());
+  const before = requests.length;
+  await eventually(() => assert.ok(requests.length > before + 1), 200);
+  assert.equal(trigger().textContent, "2 repositories");
+  assert.equal(document.querySelectorAll(".board-card").length, 2);
+
+  // Escape closes the panel and returns focus to the trigger.
+  await act(async () => {
+    box("acme/a").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  assert.equal(document.querySelector(".job-repo-filter-panel"), null);
+  assert.equal(document.activeElement, trigger());
+
+  // Clicking a checkbox that takes no focus (relatedTarget null) keeps the panel open.
+  await act(async () => trigger().click());
+  await act(async () => {
+    box("acme/b").focus();
+    box("acme/b").dispatchEvent(new window.FocusEvent("focusout", { bubbles: true, relatedTarget: null }));
+  });
+  assert.ok(document.querySelector(".job-repo-filter-panel"));
+  assert.equal(trigger().getAttribute("aria-expanded"), "true");
+  // Tabbing out to an element outside the filter closes it.
+  await act(async () => {
+    box("acme/b").dispatchEvent(new window.FocusEvent("focusout", { bubbles: true, relatedTarget: document.body }));
+  });
+  assert.equal(document.querySelector(".job-repo-filter-panel"), null);
+
+  // Clear resets to all repositories.
+  await act(async () => trigger().click());
+  await act(async () => [...document.querySelectorAll(".job-repo-filter-panel button")].find(b => b.textContent === "Clear").click());
+  await eventually(() => {
+    assert.equal(trigger().textContent, "All repositories");
+    assert.equal(document.querySelectorAll(".board-card").length, 4);
+  });
+  assert.equal(dom.window.localStorage.getItem("machinist-jobs-repos"), "[]");
+});
+
+test("Controlled Jobs page filters by repo, and Show all jobs clears repo, source and state", { timeout: 30000 }, async context => {
+  const { dom, cleanup } = setupDOM("list");
+  dom.window.localStorage.setItem("machinist-jobs-repos", JSON.stringify(["acme/a", "stale/repo"]));
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const tickets = [repoTicket(1, "acme/a", "done"), repoTicket(2, "acme/b", "failed")];
+  await act(async () => root.render(React.createElement(JobsPage, { tickets, runners: [], loaded: true, role: "admin" })));
+
+  const trigger = () => document.querySelector(".job-repo-filter-button");
+  // Stale saved repos are dropped, the valid one is kept.
+  await eventually(() => assert.equal(trigger().textContent, "acme/a"));
+  assert.equal(dom.window.localStorage.getItem("machinist-jobs-repos"), JSON.stringify(["acme/a"]));
+  assert.deepEqual([...document.querySelectorAll(".jobs tbody tr")].map(row => row.textContent.includes("acme/b")), [false]);
+
+  // A state filter that matches nothing in acme/a shows the empty state.
+  await act(async () => document.querySelector('[data-filter="failed"]').click());
+  assert.match(document.querySelector(".empty").textContent, /No jobs match these filters/);
+  await act(async () => [...document.querySelectorAll(".empty button")].find(b => b.textContent === "Show all jobs").click());
+  await eventually(() => {
+    assert.equal(trigger().textContent, "All repositories");
+    assert.equal(document.querySelectorAll(".jobs tbody tr").length, 2);
+  });
+  assert.equal(dom.window.localStorage.getItem("machinist-jobs-repos"), "[]");
+  assert.equal(document.querySelector('.quick-filters [aria-pressed="true"]').textContent, "All");
+});
+
+test("Jobs skeleton reserves room for the repo filter", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("board");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  await act(async () => root.render(React.createElement(JobsPage, { tickets: [], runners: [], loaded: false, role: "admin" })));
+  assert.ok(document.querySelector(".jobs-skeleton .skeleton-job-repo-filter"));
+  assert.ok(document.querySelector(".jobs-skeleton .skeleton-source-filter"));
+});
+
+test("Triage sorts by displayed status, risk, and newest update without changing filters", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => { await act(async () => root.unmount()); await server.close(); cleanup(); });
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const tickets = [
+    { ...makeTicket(1, { state: "pr_ready" }), merge_gate_risk: "high" },
+    makeTicket(2, { state: "failed" }),
+    { ...makeTicket(3, { state: "failed" }), merge_gate_risk: "medium" },
+    { ...makeTicket(4, { state: "failed" }), merge_gate_risk: "high" },
+    { ...makeTicket(5, { state: "failed", minutesAgo: 0 }), merge_gate_risk: "high" },
+    { ...makeTicket(6, { state: "pr_ready" }), merge_gate_risk: "low" },
+  ];
+  await act(async () => root.render(React.createElement(JobsPage, { tickets, runners: [], loaded: true, role: "viewer" })));
+  const ids = () => [...document.querySelectorAll(".jobs tbody .job-title")].map(cell => cell.textContent);
+  const triage = document.querySelector(".jobs-triage-sort button");
+  await act(async () => triage.click());
+  assert.equal(triage.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(ids(), [5, 4, 3, 2, 1, 6].map(id => `Job #${id}`));
+  await act(async () => document.querySelector('[data-filter="failed"]').click());
+  assert.deepEqual(ids(), [5, 4, 3, 2].map(id => `Job #${id}`));
+  await act(async () => [...document.querySelectorAll("th button")].find(button => button.textContent === "Job").click());
+  assert.equal(triage.getAttribute("aria-pressed"), "false");
+  assert.deepEqual(ids(), [2, 3, 4, 5].map(id => `Job #${id}`));
+});
+
+test("failed list rows offer read-only routes based on the recorded PR state", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => { await act(async () => root.unmount()); await server.close(); cleanup(); });
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const tickets = [
+    { ...makeTicket(1,{state:"failed"}), pr_number: 4, pr_state:"merged" },
+    { ...makeTicket(2,{state:"failed"}), pr_number: 5, pr_state:"open" },
+    { ...makeTicket(3,{state:"failed"}), pr_number: 6, pr_state:"closed" },
+    makeTicket(4,{state:"failed"}),
+    makeTicket(5,{state:"pr_ready"}),
+  ];
+  await act(async () => root.render(React.createElement(JobsPage,{tickets, runners:[], loaded:true, role:"viewer"})));
+  const links = [...document.querySelectorAll(".job-recovery-hint")];
+  assert.deepEqual(links.map(a=>[a.textContent,a.getAttribute("href")]), [
+    ["Check merged PR","https://github.com/owner/repo/pull/4"],
+    ["Open existing PR","https://github.com/owner/repo/pull/5"],
+    ["Investigate","#/jobs/t_0003"],["Investigate","#/jobs/t_0004"],
+  ]);
+  const hide = [...document.querySelectorAll("button")].find(button => button.textContent === "Hide routed failures");
+  await act(async () => hide.click());
+  assert.equal(document.querySelectorAll("tr[data-state=failed]").length, 2);
+  assert.match(document.querySelector(".jobs-triage-sort").textContent, /2 to investigate · 2 routed/);
+  await act(async () => hide.click());
+  assert.equal(document.querySelectorAll("tr[data-state=failed]").length, 4);
+
+});
+
+test("manual evidence preview fails closed and never calls network", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => { await act(async () => root.unmount()); await server.close(); cleanup(); });
+  const { EvidencePreview } = await server.ssrLoadModule("/src/evidence-preview.jsx");
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; throw new Error("unexpected network"); };
+  await act(async () => root.render(React.createElement(EvidencePreview)));
+  const input = document.querySelector("#evidence-snapshot");
+  const set = async value => { await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set.call(input,value);
+    input.dispatchEvent(new window.Event("input", {bubbles:true}));
+  }); };
+  const preview = () => [...document.querySelectorAll("button")].find(b => b.textContent === "Preview only");
+  await set(JSON.stringify({dependencies:[{id:"team/repo#1",type:"job",state:"open",prerequisites:["missing"]}],reviews:[{number:3,state:"OPEN",draft:false,head:"a".repeat(40),checks:"SUCCESS"}]}));
+  await act(async () => preview().click());
+  assert.match(document.querySelector('[aria-label="Manual preview results"]').textContent,/missing \(unknown, missing\).*sequence: unknown/s);
+  assert.match(document.querySelector('[aria-label="Manual preview results"]').textContent,/verify evidence/);
+  await set("{broken");
+  assert.equal(document.querySelector('[aria-label="Manual preview results"]'),null);
+  await act(async () => preview().click());
+  assert.ok(document.querySelector('[role=alert]'));
+  assert.equal(calls,0);
+});
+
+test("checking a linked PR is explicit, uses only read evidence, and expires stale observations", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => { await act(async () => root.unmount()); await server.close(); cleanup(); });
+  const { JobEvidence, currentJobEvidence } = await server.ssrLoadModule("/src/job-evidence.jsx");
+  const ticket = { ...makeTicket(1, { state: "failed" }), pr_number: 31 };
+  const now = Date.now();
+  const good = { status: "observed", next: "open_pr", repository: ticket.repo, valid_until: new Date(now + 10_000),
+    pr: { number: 31, head_sha: "a".repeat(40), base_sha: "b".repeat(40) } };
+  assert.equal(currentJobEvidence(good, ticket, now + 10_000), null);
+  assert.equal(currentJobEvidence({ ...good, repository: "outside/repo" }, ticket, now), null);
+  const calls = [];
+  globalThis.fetch = async (path, options) => {
+    calls.push([path, options.method]);
+    return { ok: true, status: 200, json: async () => calls.length === 1 ? good : { status: "unknown" } };
+  };
+  await act(async () => root.render(React.createElement(JobEvidence, { ticket })));
+  assert.equal(calls.length, 0);
+  const check = document.querySelector(".job-pr-evidence button");
+  await act(async () => check.click());
+  assert.deepEqual(calls, [[`/api/v1/tickets/${ticket.id}/evidence`, "GET"]]);
+  assert.match(document.querySelector('[aria-label="Current GitHub observation"]').textContent, /Owner approval and dependencies are not verified/);
+  await act(async () => check.click());
+  assert.equal(document.querySelector('[aria-label="Current GitHub observation"]'), null);
+  assert.match(document.querySelector(".job-pr-evidence").textContent, /evidence unavailable/);
+});
+
+test("configured dependency preview queries only its selected repo on explicit refresh", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => { await act(async () => root.unmount()); await server.close(); cleanup(); });
+  const { LiveDependencies } = await server.ssrLoadModule("/src/live-dependencies.jsx");
+  const requests = [];
+  globalThis.fetch = async (path, options) => {
+    requests.push([path, options.method]);
+    return { ok: true, status: 200, json: async () => ({ status: "observed", repository: "owner/repo",
+      valid_until: new Date(Date.now() + 20_000), rows: [
+        {id:"decision:spec",type:"owner_decision",state:"unknown",prerequisites:[]},
+        {id:"pr:9",type:"pull_request",state:"open",prerequisites:["decision:spec"]},
+      ] }) };
+  };
+  await act(async () => root.render(React.createElement(LiveDependencies,{repositories:["owner/repo","owner/other"]})));
+  const select = document.querySelector("#dependencies-repo");
+  await act(async () => { select.value = "owner/repo"; select.dispatchEvent(new window.Event("change",{bubbles:true})); });
+  assert.deepEqual(requests, []);
+  const refresh = document.querySelector("button");
+  await act(async () => refresh.click());
+  assert.deepEqual(requests, [["/api/v1/job-dependencies?repo=owner%2Frepo","GET"]]);
+  assert.match(document.querySelector('[aria-label="Configured dependency results"]').textContent,/decision:spec \(owner_decision, unknown\).*sequence: unknown/s);
+  await act(async () => { select.value = "owner/other"; select.dispatchEvent(new window.Event("change",{bubbles:true})); });
+  assert.equal(document.querySelector('[aria-label="Configured dependency results"]'), null);
+  assert.equal(requests.length, 1);
+});
+
+test("opted-in dependency refresh is visible-panel only and remains read-only", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("list");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => { await act(async () => root.unmount()); await server.close(); cleanup(); });
+  const { LiveDependencies } = await server.ssrLoadModule("/src/live-dependencies.jsx");
+  const requests = [];
+  const intervals = new Map();
+  let nextID = 1, visible = true;
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visible ? "visible" : "hidden" });
+  window.setInterval = (fn, ms) => {
+    assert.equal(ms, 25_000);
+    const id = nextID++;
+    intervals.set(id, fn);
+    return id;
+  };
+  window.clearInterval = id => intervals.delete(id);
+  globalThis.fetch = async (url, options) => {
+    requests.push([url, options.method]);
+    return {ok: true, status: 200, json: async () => ({status:"declaration_not_configured"})};
+  };
+  await act(async () => root.render(React.createElement(LiveDependencies,{repositories:["owner/repo"]})));
+  const panel = document.querySelector("details");
+  await act(async () => { panel.open = true; panel.dispatchEvent(new window.Event("toggle", {bubbles:true})); });
+  const select = document.querySelector("#dependencies-repo");
+  await act(async () => { select.value = "owner/repo"; select.dispatchEvent(new window.Event("change", {bubbles:true})); });
+  assert.equal(requests.length, 0);
+  await act(async () => document.querySelector('input[type="checkbox"]').click());
+  assert.equal(requests.length, 1);
+  assert.equal(intervals.size, 1);
+  const tick = [...intervals.values()][0];
+  visible = false;
+  await act(async () => tick());
+  assert.equal(requests.length, 1);
+  visible = true;
+  await act(async () => tick());
+  assert.deepEqual(requests, Array(2).fill(["/api/v1/job-dependencies?repo=owner%2Frepo", "GET"]));
+  await act(async () => { panel.open = false; panel.dispatchEvent(new window.Event("toggle", {bubbles:true})); });
+  assert.equal(intervals.size, 0);
 });

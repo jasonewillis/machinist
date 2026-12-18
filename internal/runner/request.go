@@ -75,6 +75,8 @@ type RunRequest struct {
 	// Checkpoint, skips earlier steps, and executes from this step onward.
 	ResumeFromStep string               `json:"resume_from_step,omitempty"`
 	Checkpoint     *protocol.Checkpoint `json:"checkpoint,omitempty"`
+	// VerifyRecoveryRefs makes an assisted retry stop on changed checkout refs.
+	VerifyRecoveryRefs bool `json:"verify_recovery_refs,omitempty"`
 }
 
 // RunResult is what one run produced, on either runner type.
@@ -116,8 +118,13 @@ func ValidRunID(value string) bool {
 var ErrNoGitHubToken = errors.New("no GitHub token: give the control plane a GitHub App (github.app), or set GH_TOKEN on the runner")
 
 // RunToken is the token a run's steps use: the run's own, or else fallback,
-// the runner's GH_TOKEN.
+// the runner's GH_TOKEN. Runs without a Repository (such as post-completion
+// scorers whose evidence was collected on the control plane) require no GitHub
+// token and never receive one.
 func RunToken(request RunRequest, fallback string) (string, error) {
+	if request.Repository == "" {
+		return "", nil
+	}
 	if request.GitHubToken != "" {
 		return request.GitHubToken, nil
 	}

@@ -11,11 +11,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/owainlewis/machinist/internal/jobdependencies"
+	"github.com/owainlewis/machinist/internal/protocol"
 )
 
 const (
@@ -171,6 +175,10 @@ func (s Server) CheckpointRetention() time.Duration {
 type GitHub struct {
 	Handle       string   `yaml:"handle"`
 	Repositories []string `yaml:"repositories"`
+	// JobDependencies maps allowed repositories to operator-owned JSON
+	// declarations; it is never loaded from a job checkout or PR.
+	JobDependencies map[string]string `yaml:"job_dependencies,omitempty"`
+
 	// App, when set, gives each run a short-lived token for its repository
 	// alone, in place of a token on the runner.
 	App *GitHubApp `yaml:"app"`
@@ -322,6 +330,10 @@ type GitHubIssues struct {
 	Pipeline string `yaml:"pipeline"`
 	// Preset is a backwards-compatible alias for Pipeline.
 	Preset string `yaml:"preset"`
+	// Base is the branch GitHub Issues jobs start from and open pull requests
+	// against. Empty means the repository default branch. A base:<branch>
+	// issue label overrides it.
+	Base string `yaml:"base"`
 	// PollSeconds is how often Machinist polls GitHub Issues, in seconds. Defaults to 60.
 	PollSeconds int `yaml:"poll_seconds"`
 	// MaxJobsPerHour caps the jobs GitHub Issues can start in any hour. Defaults to 10.
@@ -712,6 +724,10 @@ func applyGitHubIssuesDefaults(ghIssues GitHubIssues, github GitHub, getenv func
 	}
 	ghIssues.Pipeline = effectivePipeline
 	ghIssues.Preset = effectivePipeline
+	ghIssues.Base = strings.TrimSpace(ghIssues.Base)
+	if err := protocol.ValidateBaseBranch(ghIssues.Base); err != nil {
+		return GitHubIssues{}, fmt.Errorf("github_issues: base: %w", err)
+	}
 
 	if ghIssues.PollSeconds < 0 {
 		return GitHubIssues{}, fmt.Errorf("github_issues: poll_seconds must be at least %d", minGitHubIssuesPollSeconds)
@@ -870,6 +886,24 @@ func applyGitHubDefaults(github GitHub, base string) (GitHub, error) {
 			repos = append(repos, repo)
 		}
 		github.Repositories = repos
+	}
+	if len(github.JobDependencies) > 0 {
+		normalized := make(map[string]string, len(github.JobDependencies))
+		for key, body := range github.JobDependencies {
+			repo := strings.TrimSpace(key)
+			if !slices.ContainsFunc(github.Repositories, func(allowed string) bool { return strings.EqualFold(allowed, repo) }) {
+				return GitHub{}, errors.New("github.job_dependencies must name a configured repository")
+			}
+			canonical := strings.ToLower(repo)
+			if _, duplicate := normalized[canonical]; duplicate {
+				return GitHub{}, errors.New("github.job_dependencies repeats a repository")
+			}
+			if d, err := jobdependencies.Parse(repo, strings.NewReader(body)); err != nil || len(d.PRNumbers()) > jobdependencies.MaxLivePRs {
+				return GitHub{}, fmt.Errorf("github.job_dependencies: use a valid declaration with at most %d PRs", jobdependencies.MaxLivePRs)
+			}
+			normalized[canonical] = body
+		}
+		github.JobDependencies = normalized
 	}
 	if github.StewardRetries != nil {
 		if *github.StewardRetries < 0 || *github.StewardRetries > MaxStewardRetries {

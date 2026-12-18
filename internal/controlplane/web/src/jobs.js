@@ -84,6 +84,54 @@ export function newestFirst(tickets = []) {
   return [...tickets].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || (a.id < b.id ? 1 : -1));
 }
 
+// jobSortColumns are the List columns a person can sort by. Each value reads
+// one job; a missing value sorts last whichever way the column runs.
+const riskRank = { low: 1, medium: 2, high: 3 };
+export const jobSortColumns = {
+  job: ticket => (ticket?.title || ticket?.id || "").toLowerCase(),
+  source: ticket => (ticket?.source || "").toLowerCase(),
+  repo: ticket => (ticket?.repo || "").toLowerCase(),
+  pipeline: ticket => (ticket?.pipeline || ticket?.preset || ticket?.agent || "").toLowerCase(),
+  pr: ticket => (Number.isFinite(ticket?.pr_number) && ticket.pr_number > 0 ? ticket.pr_number : null),
+  risk: ticket => riskRank[mergeGateRisk(ticket)?.level] ?? null,
+  status: ticket => ticket?.state || "",
+  updated: ticket => {
+    const at = Date.parse(ticket?.updated_at);
+    return Number.isFinite(at) ? at : null;
+  },
+};
+
+// sortJobs orders jobs by one List column. Without a column it keeps newest
+// first, the List's default. Ties fall back to newest first so the order is stable.
+export function sortJobs(tickets = [], column = "", direction = "asc") {
+  const read = jobSortColumns[column];
+  if (!read) return newestFirst(tickets);
+  const sign = direction === "desc" ? -1 : 1;
+  return newestFirst(tickets).sort((a, b) => {
+    const x = read(a);
+    const y = read(b);
+    const emptyX = x === null || x === "";
+    const emptyY = y === null || y === "";
+    if (emptyX || emptyY) return emptyX === emptyY ? 0 : emptyX ? 1 : -1;
+    return x === y ? 0 : (x < y ? -sign : sign);
+  });
+}
+
+const triageStatusOrder = ["failed", "needs_you", "waiting", "waiting_for_ci", "running", "queued", "done", "cancelled"];
+
+// Rank the displayed job status, then known risk, then updated time. Missing
+// risk and timestamps sort last within their respective groups.
+export function sortJobsForTriage(tickets = [], running = new Set()) {
+  const ranked = newestFirst(tickets).map(ticket => ({
+    ticket,
+    status: triageStatusOrder.indexOf(jobState(ticket, running.has(ticket.id))),
+    risk: jobSortColumns.risk(ticket) ?? 0,
+    updated: jobSortColumns.updated(ticket) ?? -Infinity,
+  }));
+  return ranked.sort((a, b) => a.status - b.status || b.risk - a.risk || b.updated - a.updated)
+    .map(({ ticket }) => ticket);
+}
+
 export function formatDuration(milliseconds) {
   if (!Number.isFinite(milliseconds) || milliseconds < 0) return "";
   const seconds = Math.floor(milliseconds / 1000);
@@ -103,6 +151,7 @@ export const boardColumns = [
   { key: "queued", label: "Queued" },
   { key: "running", label: "Running" },
   { key: "needs_you", label: "Review" },
+  { key: "failed", label: "Failed" },
   { key: "done", label: "Done" },
 ];
 
@@ -114,7 +163,7 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
       ? "running"
       : state === "waiting" || state === "needs_you"
         ? "needs_you"
-        : state === "queued" || state === "running"
+        : state === "queued" || state === "running" || state === "failed"
           ? state
           : "done";
     columns[bucket].push({ ticket, state });
@@ -123,6 +172,7 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
   columns.queued.sort((a, b) => at(a, "created_at") - at(b, "created_at"));
   columns.running.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
   columns.needs_you.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
+  columns.failed.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
   columns.done.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
   const doneTotal = columns.done.length;
   if (doneLimit > 0 && columns.done.length > doneLimit) {
@@ -204,6 +254,30 @@ export function sourcesOf(tickets = []) {
   return orderSources(tickets.map(ticket => ticket.source));
 }
 
+// compareRepos orders repo names by UTF-16 code units, not by locale, so the
+// picker lists the same order whichever backend or browser locale is in use.
+const compareRepos = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+// reposOf lists the repositories the jobs belong to, sorted so the filter's
+// options do not move about as jobs arrive.
+export function reposOf(tickets = []) {
+  return [...new Set(tickets.map(ticket => ticket.repo).filter(Boolean))].sort(compareRepos);
+}
+
+// normalizeRepos keeps the distinct, non-empty repo names from a saved or
+// chosen list, sorted so the same choice always makes the same request.
+export function normalizeRepos(repos) {
+  if (!Array.isArray(repos)) return [];
+  return [...new Set(repos.filter(repo => typeof repo === "string" && repo.trim()))].sort(compareRepos);
+}
+
+// repoFilterLabel is what the repo filter's button says for the chosen repos.
+export function repoFilterLabel(repos = []) {
+  if (repos.length === 0) return "All repositories";
+  if (repos.length === 1) return repos[0];
+  return `${repos.length} repositories`;
+}
+
 // The quick filters above the jobs. "Needs a person" covers jobs waiting at a
 // human approval gate as well as jobs whose pull request waits for review.
 export const quickFilters = [
@@ -224,10 +298,12 @@ const quickFilterStates = {
 
 // ticketsPath builds the /api/v1/tickets query for either the capped Board
 // view or a paginated List page.
-export function ticketsPath({ view = "board", source = "", quick = "", page = 0, pageSize = listPageSize, doneLimit = boardDoneLimit } = {}) {
+export function ticketsPath({ view = "board", source = "", repos = [], quick = "", page = 0, pageSize = listPageSize, doneLimit = boardDoneLimit } = {}) {
   const params = new URLSearchParams();
   if (source) params.set("source", source);
-  if (quick && quickFilterStates[quick]) params.set("state", quickFilterStates[quick]);
+  for (const repo of repos) if (repo) params.append("repo", repo);
+  const quickStates = [...new Set(quickKeys(quick).flatMap(key => (quickFilterStates[key] || "").split(",")).filter(Boolean))];
+  if (quickStates.length) params.set("state", quickStates.join(","));
   if (view === "board") {
     params.set("view", "board");
     params.set("done_limit", String(doneLimit));
@@ -252,23 +328,39 @@ export function paginationOf({ total = 0, offset = 0, count = 0, pageSize = list
   return { page, totalPages, start, end, total, hasPrev, hasNext };
 }
 
+// quickKeys splits the chosen quick filters. Several can be on at once; they
+// are kept as one comma-separated string so the rest of the page treats the
+// choice as a single value.
+export function quickKeys(quick = "") {
+  return String(quick || "").split(",").filter(Boolean);
+}
+
+// toggleQuick turns one quick filter on or off, keeping the others.
+export function toggleQuick(quick = "", key = "") {
+  const keys = quickKeys(quick);
+  return (keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key]).join(",");
+}
+
 export function matchesQuick(ticket, running, quick) {
   if (!quick) return true;
+  const keys = quickKeys(quick);
+  if (keys.length > 1) return keys.some(key => matchesQuick(ticket, running, key));
   if (quick === "needs_person") return ticket.state === "pr_ready" || ticket.state === "waiting";
   if (quick === "done") return ticket.state === "done" || ticket.state === "pr_ready";
   return jobState(ticket, running) === quick;
 }
 
-// filterJobs keeps the jobs from one source, in one quick filter. Either may be
-// empty, which keeps every job.
-export function filterJobs(tickets = [], { source = "", quick = "" } = {}, running = new Set()) {
-  return tickets.filter(ticket => (!source || ticket.source === source) && matchesQuick(ticket, running.has(ticket.id), quick));
+// filterJobs keeps the jobs from one source, in any of the chosen repos, in one
+// quick filter. Each may be empty, which keeps every job.
+export function filterJobs(tickets = [], { source = "", repos = [], quick = "" } = {}, running = new Set()) {
+  return tickets.filter(ticket => (!source || ticket.source === source) && (repos.length === 0 || repos.includes(ticket.repo)) && matchesQuick(ticket, running.has(ticket.id), quick));
 }
 
-// quickCounts counts the jobs in each quick filter, within a source.
-export function quickCounts(tickets = [], source = "", running = new Set()) {
+// quickCounts counts the jobs in each quick filter, within a source and the
+// chosen repos.
+export function quickCounts(tickets = [], source = "", running = new Set(), repos = []) {
   const counts = Object.fromEntries(quickFilters.map(({ key }) => [key, 0]));
-  for (const ticket of filterJobs(tickets, { source }, running)) {
+  for (const ticket of filterJobs(tickets, { source, repos }, running)) {
     for (const { key } of quickFilters) if (matchesQuick(ticket, running.has(ticket.id), key)) counts[key]++;
   }
   return counts;
@@ -317,4 +409,23 @@ export function mergeGate(ticket) {
   const reason = typeof ticket?.merge_gate_reason === "string" ? ticket.merge_gate_reason.trim() : "";
   if (!decision && !risk && !reason) return null;
   return { decision, risk, reason };
+}
+
+// resumableStep returns the failed step name when a failed job's latest run
+// failed past checkout and persisted a workspace checkpoint.
+export function resumableStep(state, latestRun, presetSteps = []) {
+  if (state !== "failed" || !latestRun || !latestRun.checkpoint) return "";
+  const stages = latestRun.stages || [];
+  const step = latestRun.failed_step || stages.find(stage => stage.state === "failed" || stage.state === "timed_out")?.name || "";
+  if (!step || step === "checkout") return "";
+  const ordered = presetSteps.length
+    ? presetSteps.map(entry => typeof entry === "string" ? entry : entry.name)
+    : stages.map(stage => stage.name);
+  if (ordered.length > 0) {
+    const index = ordered.indexOf(step);
+    const checkoutIndex = ordered.indexOf("checkout");
+    if (index <= 0) return "";
+    if (checkoutIndex >= 0 && index <= checkoutIndex) return "";
+  }
+  return step;
 }

@@ -591,7 +591,7 @@ func TestGitHubIssuesInProgressLabelAndLifecycle(t *testing.T) {
 	}
 }
 
-func TestGitHubIssuesFailReturnAndFollowUpReplies(t *testing.T) {
+func TestGitHubIssuesFailedJobRequiresRecoveryInsteadOfFollowUpReply(t *testing.T) {
 	p := newGHPolling(t, "owner/repo")
 	p.tracker.InProgressLabel = "in-progress"
 	p.poll(t)
@@ -604,7 +604,7 @@ func TestGitHubIssuesFailReturnAndFollowUpReplies(t *testing.T) {
 	// Pre-job comment must be ignored.
 	p.fake.addComment("owner/repo", 20, "alice", "Old discussion before job", job.CreatedAt.Add(-30*time.Second))
 
-	// Fail the job -> removes only in-progress label (keeping trigger label so replies work), comments reason once.
+	// Fail the job -> removes only in-progress label while keeping the trigger label, and comments the reason once.
 	if _, _, err := p.store.Apply(t.Context(), job.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateFailed, Message: "Tests failed in pkg/foo"}); err != nil {
 		t.Fatal(err)
 	}
@@ -634,9 +634,50 @@ func TestGitHubIssuesFailReturnAndFollowUpReplies(t *testing.T) {
 		t.Fatalf("disallowed user comment started follow-up: state = %q", got)
 	}
 
-	// Allowed user reply triggers a follow-up run and restores labels so States does not cancel it!
+	// An allowed source reply must not restart a failed job without recovery.
 	p.now = p.now.Add(time.Minute)
-	p.fake.addComment("owner/repo", 20, "ALICE", "Use the mock clock in pkg/foo.", p.now)
+	const followUp = "Use the mock clock in pkg/foo."
+	p.fake.addComment("owner/repo", 20, "ALICE", followUp, p.now)
+	p.poll(t)
+	p.poll(t)
+	if got := p.state(t, job.ID); got != tickets.StateFailed {
+		t.Fatalf("allowed reply bypassed recovery: state = %q", got)
+	}
+	if !slices.Contains(iss.labels, "machinist") || slices.Contains(iss.labels, "in-progress") {
+		t.Fatalf("reply should not restore the in-progress label: %v", iss.labels)
+	}
+	entries, err := p.store.Entries(t.Context(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := tickets.RenderLog(entries)
+	if strings.Contains(log, followUp) || strings.Contains(log, "Old discussion") || strings.Contains(log, "rm -rf") {
+		t.Fatalf("unexpected log:\n%s", log)
+	}
+}
+
+func TestGitHubIssuesCompletedJobAcceptsFollowUpReply(t *testing.T) {
+	p := newGHPolling(t, "owner/repo")
+	p.tracker.InProgressLabel = "in-progress"
+	p.poll(t)
+
+	p.now = p.now.Add(time.Minute)
+	p.fake.addIssue("owner/repo", 20, "Trace flaky test", "Details", "machinist", "alice", p.now)
+	p.poll(t)
+	job := p.tickets(t)[0]
+	iss := p.fake.issues["owner/repo#20"]
+	if _, _, err := p.store.Apply(t.Context(), job.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateDone, Message: "No code changes needed."}); err != nil {
+		t.Fatal(err)
+	}
+	p.poll(t)
+	if slices.Contains(iss.labels, "in-progress") || !slices.Contains(iss.labels, "machinist") {
+		t.Fatalf("labels after Return = %v", iss.labels)
+	}
+
+	p.now = p.now.Add(time.Minute)
+	const followUp = "Use the mock clock in pkg/foo."
+	p.fake.addComment("owner/repo", 20, "ALICE", followUp, p.now)
+	p.poll(t)
 	p.poll(t)
 	if got := p.state(t, job.ID); got != tickets.StateWorking {
 		t.Fatalf("allowed reply did not restart job: state = %q", got)
@@ -644,27 +685,9 @@ func TestGitHubIssuesFailReturnAndFollowUpReplies(t *testing.T) {
 	if !slices.Contains(iss.labels, "machinist") || !slices.Contains(iss.labels, "in-progress") {
 		t.Fatalf("follow-up Start did not restore labels: %v", iss.labels)
 	}
-	// Next poll checks States() -> must stay working, not cancel!
-	p.poll(t)
-	if got := p.state(t, job.ID); got != tickets.StateWorking {
-		t.Fatalf("follow-up job was wrongly cancelled: state = %q", got)
-	}
 	entries, err := p.store.Entries(t.Context(), job.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	log := tickets.RenderLog(entries)
-	if !strings.Contains(log, "Use the mock clock in pkg/foo.") || strings.Contains(log, "Old discussion") || strings.Contains(log, "rm -rf") {
-		t.Fatalf("unexpected log:\n%s", log)
-	}
-
-	// Return without PR removes in-progress label but keeps trigger label and posts comment.
-	if _, _, err := p.store.Apply(t.Context(), job.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateDone, Message: "No code changes needed."}); err != nil {
-		t.Fatal(err)
-	}
-	p.poll(t)
-	if slices.Contains(iss.labels, "in-progress") || !slices.Contains(iss.labels, "machinist") {
-		t.Fatalf("labels after Return = %v", iss.labels)
+	if err != nil || !strings.Contains(tickets.RenderLog(entries), followUp) {
+		t.Fatalf("follow-up not passed to the job: %v, %v", entries, err)
 	}
 }
 
@@ -1203,6 +1226,97 @@ func TestCommunityRepository(t *testing.T) {
 	for _, repo := range []string{"owner/.github", "owner/.hidden", "owner/.github/extra", ".github/repo", "owner/..", "owner/.github.."} {
 		if err := validateGitHubRepo(repo); (err == nil) != (repo == "owner/.github") {
 			t.Errorf("%q: %v", repo, err)
+		}
+	}
+}
+
+func TestGitHubIssuesBaseLabelMatrix(t *testing.T) {
+	tests := []struct {
+		name       string
+		labels     []string
+		configBase string
+		wantBase   string
+		wantJob    bool
+		wantError  string // substring expected in the single error comment
+	}{
+		{name: "BaseNoneConfigEmpty", wantJob: true, wantBase: ""},
+		{name: "BaseNoneConfigSet", configBase: "x", wantJob: true, wantBase: "x"},
+		{name: "BaseLabelOnly", labels: []string{"base:y"}, wantJob: true, wantBase: "y"},
+		{name: "BaseLabelBeatsConfig", labels: []string{" Base: y "}, configBase: "x", wantJob: true, wantBase: "y"},
+		{name: "BaseTwoDistinctRejected", labels: []string{"base:y", "base:z"}, configBase: "x", wantError: "multiple conflicting base labels"},
+		{name: "BaseSameValueTwice", labels: []string{"base:release/next", "BASE:release/next"}, configBase: "x", wantJob: true, wantBase: "release/next"},
+		{name: "BaseInvalidRejectedNoConfigFallback", labels: []string{"base:a..b"}, configBase: "x", wantError: "base_branch"},
+		{name: "BaseEmptyLabelRejected", labels: []string{"base:"}, configBase: "x", wantError: "does not name a base branch"},
+		{name: "BaseValidWithConflictingPipelineRejected", labels: []string{"base:y", "pipeline:fast", "preset:default"}, wantError: "multiple conflicting pipeline labels"},
+		{name: "BaseInvalidWithConflictingPipelineRejected", labels: []string{"base:-bad", "pipeline:fast", "preset:default"}, wantError: "conflicting"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newGHPolling(t, "owner/repo")
+			p.poller.Rules.Base = tc.configBase
+			p.poll(t)
+			p.now = p.now.Add(time.Minute)
+			issue := p.fake.addIssue("owner/repo", 301, "Base issue", "Body", "machinist", "alice", p.now)
+			issue.labels = append(issue.labels, tc.labels...)
+			p.poll(t)
+
+			listed := p.tickets(t)
+			comments := p.fake.issueComments("owner/repo", 301)
+			if tc.wantJob {
+				if len(listed) != 1 || listed[0].BaseBranch != tc.wantBase {
+					t.Fatalf("tickets = %+v, want one job with base %q", listed, tc.wantBase)
+				}
+				if strings.Contains(strings.Join(comments, "\n"), "cannot start") {
+					t.Fatalf("comments = %q, want no rejection", comments)
+				}
+				return
+			}
+			if len(listed) != 0 {
+				t.Fatalf("rejected issue started jobs: %+v", listed)
+			}
+			if len(comments) < 1 || !strings.Contains(strings.Join(comments, "\n"), tc.wantError) {
+				t.Fatalf("comments = %q, want one containing %q", comments, tc.wantError)
+			}
+		})
+	}
+}
+
+func TestGitHubIssuesBaseLabelDoesNotBypassDedupe(t *testing.T) {
+	p := newGHPolling(t, "owner/repo")
+	p.poll(t)
+	p.now = p.now.Add(time.Minute)
+	issue := p.fake.addIssue("owner/repo", 302, "Dedupe", "Body", "machinist", "alice", p.now)
+	p.poll(t)
+	if listed := p.tickets(t); len(listed) != 1 || listed[0].BaseBranch != "" {
+		t.Fatalf("first poll tickets = %+v", listed)
+	}
+	p.now = p.now.Add(time.Minute)
+	p.fake.mu.Lock()
+	issue.labels = append(issue.labels, "base:release/next")
+	issue.updatedAt = p.now
+	p.fake.mu.Unlock()
+	p.poll(t)
+	if listed := p.tickets(t); len(listed) != 1 || listed[0].BaseBranch != "" {
+		t.Fatalf("tickets after base label on existing job = %+v, want the original job only", listed)
+	}
+}
+
+func TestBaseFromLabelsAndDecide(t *testing.T) {
+	rules := TrackerRules{AllowedUsers: []string{"alice"}, Preset: "default", Repositories: []string{"owner/repo"}, Base: "x"}
+	got, reason := rules.Decide(Assignment{Key: "k", Repo: "owner/repo", Actor: "alice", Labels: []string{"base:y"}})
+	if reason != "" || got.baseBranch != "y" {
+		t.Fatalf("Decide with label = %+v, %q", got, reason)
+	}
+	got, reason = rules.Decide(Assignment{Key: "k", Repo: "owner/repo", Actor: "alice"})
+	if reason != "" || got.baseBranch != "x" {
+		t.Fatalf("Decide with config default = %+v, %q", got, reason)
+	}
+	if _, reason = rules.Decide(Assignment{Key: "k", Repo: "owner/repo", Actor: "alice", Labels: []string{"base:y", "base:z"}}); reason == "" {
+		t.Fatal("Decide accepted conflicting base labels")
+	}
+	for _, bad := range []string{"", "a b", "a..b", "-a", "/a", "a/", "a~", "a^", "a:b", "a?", "a*", "a[", `a\b`, "a@{b", "a.", "a.lock", "a/b.lock"} {
+		if _, err := baseFromLabels([]string{"base:" + bad}); err == nil {
+			t.Errorf("baseFromLabels accepted %q", bad)
 		}
 	}
 }

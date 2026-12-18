@@ -4,10 +4,12 @@ import { copyText } from "@/lib/clipboard";
 import { api, SignedOutError } from "./api.js";
 import { AgentBadges } from "./agent-badge.jsx";
 import { harnessList, labelList, waitingForRunner } from "./agents.js";
+import { restartBlockedByGate } from "./bulk-rerun.js";
 import { State, relativeTime, useNow } from "./display.jsx";
-import { failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, stateLabels } from "./jobs.js";
+import { failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, stateLabels, resumableStep } from "./jobs.js";
 import { RiskBadge } from "./risk-badge.jsx";
 import { jobHref } from "./routes.js";
+import { retryHref } from "./retry.js";
 import { Source } from "./source-mark.jsx";
 import { executionDuration, gateDecisionNote, groupExecutions, latestAction, noStepsNote, pipeline, pollEvents, runSpend, spend, spendTitle, stepTime, steps, stitchExecution } from "./step-log.js";
 import { Button } from "@/components/ui/button";
@@ -405,24 +407,7 @@ function History({ entries }) {
   </section>;
 }
 
-// resumableStep returns the failed step name when a failed job's latest run
-// failed past checkout and persisted a workspace checkpoint.
-export function resumableStep(state, latestRun, presetSteps = []) {
-  if (state !== "failed" || !latestRun || !latestRun.checkpoint) return "";
-  const stages = latestRun.stages || [];
-  const step = latestRun.failed_step || stages.find(stage => stage.state === "failed" || stage.state === "timed_out")?.name || "";
-  if (!step || step === "checkout") return "";
-  const ordered = presetSteps.length
-    ? presetSteps.map(entry => typeof entry === "string" ? entry : entry.name)
-    : stages.map(stage => stage.name);
-  if (ordered.length > 0) {
-    const index = ordered.indexOf(step);
-    const checkoutIndex = ordered.indexOf("checkout");
-    if (index <= 0) return "";
-    if (checkoutIndex >= 0 && index <= checkoutIndex) return "";
-  }
-  return step;
-}
+export { resumableStep };
 
 // RunAgain starts the pipeline again from its first step, or resumes from a
 // failed step when a saved checkpoint is available.
@@ -459,6 +444,42 @@ function RunAgain({ ticketID, fromStep = "", onDone, onSignedOut }) {
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
   </div>;
+}
+
+// AssistedRecovery presents the server's decision before any retry.
+function AssistedRecovery({ ticketID, recovery, linkedPR, onDone, onSignedOut }) {
+  const [note, setNote] = useState("");
+  const [instruction, setInstruction] = useState("Continue from the saved checkpoint. Reassess the failed step using the change described above.");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit() {
+    setBusy(true); setError("");
+    try {
+      await api(`/api/v1/tickets/${encodeURIComponent(ticketID)}/rerun`, { method: "POST", body: { from_step: recovery.step, recovery_run_id: recovery.run_id, recovery_note: note.trim(), recovery_instruction: instruction.trim() } });
+      await onDone?.();
+    } catch (failure) {
+      if (failure instanceof SignedOutError) onSignedOut?.(); else setError(failure.message);
+    } finally { setBusy(false); }
+  }
+  return <section className="panel" aria-label="Recovery plan">
+    <h2>Recovery plan</h2>
+    <p>Dry run. Viewing this plan does not start a job.</p>
+    <p>{recovery?.reason || "Recovery status is unavailable. Review the job before taking action."}</p>
+    {recovery?.action === "open_pr" && linkedPR && <Button asChild variant="outline" size="sm">
+      <a href={linkedPR} target="_blank" rel="noreferrer">Open linked PR</a>
+    </Button>}
+    {recovery?.eligible && <>
+      <p>Resume from {recovery.step}. Explain the concrete change that makes another attempt worthwhile. The runner verifies the saved checkout before continuing.</p>
+      <label>What changed? <textarea value={note} maxLength={800} onChange={e => setNote(e.target.value)} /></label>
+      <label>Retry instruction <textarea value={instruction} maxLength={1000} onChange={e => setInstruction(e.target.value)} /></label>
+      <p>Edit this template or paste a draft from an external AI tool. Machinist does not generate a draft here. Do not include logs or credentials.</p>
+      <Button size="sm" disabled={busy || note.trim().length < 10 || !instruction.trim()} onClick={submit}>{busy ? "Starting" : `Retry from ${recovery.step}`}</Button>
+    </>}
+    {recovery?.action === "investigate" && <Button asChild variant="outline" size="sm">
+      <a href={retryHref(ticketID)}>Draft investigation job</a>
+    </Button>}
+    {error && <p role="alert">{error}</p>}
+  </section>;
 }
 
 // CancelJob stops an active or needs_you job.
@@ -739,6 +760,7 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
     .sort(([a], [b]) => a.localeCompare(b));
   const state = jobState(ticket, runs.some(run => run.status === "running"));
   const finished = isFinished(state);
+  const gateHeld = restartBlockedByGate(ticket);
   const canCancel = !finished || state === "needs_you";
   const pr = prLink(ticket);
   const original = sourceLink(ticket);
@@ -752,7 +774,6 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
       nextExecutionStartedAt: grouped[idx + 1]?.runs[0]?.started_at || "",
     }))
     .reverse();
-  const retryStep = resumableStep(state, runs[runs.length - 1], presetSteps);
   const elapsedMillis = typeof figures?.elapsed === "number" && figures.elapsed > 0 ? figures.elapsed / 1e6 : 0;
   const totalElapsed = elapsedMillis > 0 ? formatDuration(elapsedMillis) : "";
   const totalCostUnknown = runs.some(run => (run.stages || []).some(stage => stage.cost_unknown));
@@ -774,11 +795,16 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
       </div>
       <div className="job-actions">
         <State value={state} />
-        {canRun && finished && <RunAgain ticketID={ticket.id} fromStep={retryStep} onDone={onChange} onSignedOut={onSignedOut} />}
+        {canRun && finished && state !== "failed" && !gateHeld && <RunAgain ticketID={ticket.id} onDone={onChange} onSignedOut={onSignedOut} />}
+
         {canRun && canCancel && <CancelJob ticketID={ticket.id} onDone={onChange} onSignedOut={onSignedOut} />}
         {isAdmin && finished && <DeleteJob ticketID={ticket.id} onSignedOut={onSignedOut} />}
       </div>
     </header>
+    {state === "cancelled" && gateHeld && <p className="page-note" role="status">
+      This job cannot restart because its approval gate {ticket.gate.decision === "denied" ? "was denied" : "timed out"}.
+    </p>}
+    {canRun && state === "failed" && <AssistedRecovery ticketID={ticket.id} recovery={detail.recovery} linkedPR={pr} onDone={onChange} onSignedOut={onSignedOut} />}
     <dl className="job-facts">
       <div><dt>Source</dt><dd className="job-source"><Source source={ticket.source} />{original && <a href={original} target="_blank" rel="noreferrer">{sourceLinkText(original)}<ArrowUpRight className="size-3.5" aria-hidden="true" /></a>}</dd></div>
       {parentID && <div><dt>Parent job</dt><dd><a className="job-parent-link" href={jobHref(parentID)}>{parentID}</a></dd></div>}

@@ -525,10 +525,11 @@ func TestWaitingTicketCountsBoardAndStatsSuccessRate(t *testing.T) {
 	if page.Counts != wantCounts {
 		t.Fatalf("board counts = %+v, want %+v", page.Counts, wantCounts)
 	}
-	// DoneLimit is 1, and there are 2 finished tickets (done + failed), so DoneTotal == 2.
+	// DoneLimit is 1. Failed jobs have their own board column and are returned in full,
+	// so only the done ticket counts toward DoneTotal.
 	// The 2 active tickets (1 working + 1 waiting) must BOTH be returned uncapped!
-	if page.DoneTotal == nil || *page.DoneTotal != 2 {
-		t.Fatalf("DoneTotal = %v, want 2", page.DoneTotal)
+	if page.DoneTotal == nil || *page.DoneTotal != 1 {
+		t.Fatalf("DoneTotal = %v, want 1", page.DoneTotal)
 	}
 	foundWaiting := false
 	for _, tk := range page.Tickets {

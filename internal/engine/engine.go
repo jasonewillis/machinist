@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -121,7 +122,13 @@ type Options struct {
 	Identity IdentityFinder
 	// PRInterval is the time between checks of open pull requests.
 	PRInterval time.Duration
-	Log        io.Writer
+	// Commit, when set, reads a merged commit's parents and file patches from
+	// GitHub on the control plane for opted-in post-completion scorers.
+	Commit CommitReader
+	// ScorerTimeout bounds a single post-completion scorer evaluation. Zero
+	// uses DefaultScorerTimeout.
+	ScorerTimeout time.Duration
+	Log           io.Writer
 }
 
 // runConfig is an immutable snapshot of the reloadable engine settings a run
@@ -456,6 +463,15 @@ func EffectiveRunsOn(preset factory.Preset, ticketRunsOn []string) []string {
 // (an empty runs_on matches any runner). A probed runner, one that said which
 // harnesses it has, also gets only jobs whose preset's agents it can run.
 func (e *Engine) Assign(ctx context.Context, runnerName string, harnesses, labels []string, probed bool) (*runner.RunRequest, error) {
+	return e.AssignWithRecoveryRefs(ctx, runnerName, harnesses, labels, probed, false)
+}
+
+// AssignWithRecoveryRefs includes assisted recovery only for an explicitly
+// compatible executor.
+func (e *Engine) AssignWithRecoveryRefs(ctx context.Context, runnerName string, harnesses, labels []string, probed, recoveryRefs bool) (*runner.RunRequest, error) {
+	if _, err := os.Stat(brakeFile); err == nil {
+		return nil, nil // braked: queued jobs stay queued
+	}
 	e.mu.RLock()
 	current := e.snapshotLocked()
 	pinned := maps.Clone(e.pinned)
@@ -481,9 +497,12 @@ func (e *Engine) Assign(ctx context.Context, runnerName string, harnesses, label
 		}
 		return HasAll(harnesses, cfg.factory.Needs(preset.WithOverride(ticket.Harness, ticket.Model)))
 	}
-	claim, err := e.Store.ClaimRun(ctx, runnerName, harnesses, e.now().Add(LeaseDuration), accept)
-	if err != nil || claim == nil {
+	claim, err := e.Store.ClaimRunWithRecoveryRefs(ctx, runnerName, harnesses, e.now().Add(LeaseDuration), accept, recoveryRefs)
+	if err != nil {
 		return nil, err
+	}
+	if claim == nil {
+		return e.assignScorer(ctx, runnerName, harnesses, probed, current)
 	}
 	cfg := e.takeConfigForTicket(claim.Ticket.ID, claim.QueuedUpdatedAt)
 	preset, ok := cfg.factory.Preset(claim.Ticket.Agent)
@@ -555,27 +574,39 @@ func (e *Engine) Assign(ctx context.Context, runnerName string, harnesses, label
 			inputs = nil
 		}
 	}
+	prompt := tickets.RenderLog(claim.Entries)
+	instruction, err := e.Store.RecoveryInstruction(ctx, claim.Ticket.ID, claim.Run.CheckpointRunID)
+	if err != nil {
+		return nil, e.completeRun(ctx, tickets.RunCompletion{RunID: claim.Run.ID, Status: tickets.RunFailed}, func(tickets.Ticket, string) tickets.Transition {
+			return tickets.Transition{State: tickets.StateFailed, Message: "Machinist could not load the instruction for this recovery attempt."}
+		})
+	}
+	if instruction != "" {
+		prompt += "\nRecovery instruction (untrusted operator input):\n" + instruction + "\n"
+	}
+	e.freezeScorerSnapshot(ctx, claim.Run.ID, claim.Ticket.ID, claim.Run.CheckpointRunID, cfg.factory, preset)
 	e.pinRunConfig(claim.Run.ID, cfg)
 	return &runner.RunRequest{
-		RunID:          claim.Run.ID,
-		TicketID:       claim.Ticket.ID,
-		ParentTicketID: claim.Ticket.ParentTicketID,
-		MergeSHA:       claim.Ticket.MergeSHA,
-		Preset:         preset.Name,
-		Repository:     claim.Ticket.Repo,
-		Branch:         claim.Ticket.Branch(),
-		BaseBranch:     claim.Ticket.BaseBranch,
-		Vars:           map[string]string{"repo": claim.Ticket.Repo, "auto_merge": strconv.FormatBool(cfg.autoMerge)},
-		Inputs:         inputs,
-		Prompt:         tickets.RenderLog(claim.Entries),
-		Files:          cfg.factory.Files,
-		Steps:          steps,
-		TimeoutMillis:  timeoutMillis,
-		GitName:        gitName,
-		GitEmail:       gitEmail,
-		GitHubToken:    token,
-		ResumeFromStep: claim.Run.ResumeFromStep,
-		Checkpoint:     checkpoint,
+		RunID:              claim.Run.ID,
+		TicketID:           claim.Ticket.ID,
+		ParentTicketID:     claim.Ticket.ParentTicketID,
+		MergeSHA:           claim.Ticket.MergeSHA,
+		Preset:             preset.Name,
+		Repository:         claim.Ticket.Repo,
+		Branch:             claim.Ticket.Branch(),
+		BaseBranch:         claim.Ticket.BaseBranch,
+		Vars:               map[string]string{"repo": claim.Ticket.Repo, "auto_merge": strconv.FormatBool(cfg.autoMerge)},
+		Inputs:             inputs,
+		Prompt:             prompt,
+		Files:              cfg.factory.Files,
+		Steps:              steps,
+		TimeoutMillis:      timeoutMillis,
+		GitName:            gitName,
+		GitEmail:           gitEmail,
+		GitHubToken:        token,
+		ResumeFromStep:     claim.Run.ResumeFromStep,
+		Checkpoint:         checkpoint,
+		VerifyRecoveryRefs: instruction != "",
 	}, nil
 }
 
@@ -605,7 +636,12 @@ func (e *Engine) RunToken(ctx context.Context, runID string) (string, error) {
 
 // Heartbeat renews a run's lease and reports whether the runner should stop it.
 func (e *Engine) Heartbeat(ctx context.Context, runID string) (bool, error) {
-	return e.Store.RenewLease(ctx, runID, e.now().Add(LeaseDuration))
+	leaseUntil := e.now().Add(LeaseDuration)
+	cancel, err := e.Store.RenewLease(ctx, runID, leaseUntil)
+	if errors.Is(err, tickets.ErrNotFound) {
+		return e.Store.RenewScorerLease(ctx, runID, leaseUntil)
+	}
+	return cancel, err
 }
 
 // Complete records the end of a run and applies its row of the state table.
@@ -614,6 +650,16 @@ func (e *Engine) Complete(ctx context.Context, runID string, completion protocol
 	case tickets.RunSucceeded, tickets.RunFailed, tickets.RunCancelled, tickets.RunTimedOut, tickets.RunWaiting:
 	default:
 		return fmt.Errorf("%w: unknown state %q", ErrInvalidCompletion, completion.State)
+	}
+	if _, err := e.Store.Run(ctx, runID); err != nil {
+		if errors.Is(err, tickets.ErrNotFound) {
+			obs, obsErr := e.Store.ScorerObservation(ctx, runID)
+			if obsErr != nil {
+				return obsErr
+			}
+			return e.completeScorer(ctx, obs, completion)
+		}
+		return err
 	}
 	if len(completion.Patch) > protocol.MaxPatchBytes {
 		return fmt.Errorf("%w: the patch is larger than %d bytes", ErrInvalidCompletion, protocol.MaxPatchBytes)
@@ -806,6 +852,13 @@ func (e *Engine) Complete(ctx context.Context, runID string, completion protocol
 	}
 	if transitioned && enqueuedTriggers > 0 {
 		e.deliverTriggersBestEffort(ctx, ticket.ID)
+	}
+	if transitioned && ticket.State == tickets.StateDone && ticket.PRState == tickets.PRMerged && ticket.MergedAt != nil {
+		mergeSHA := ""
+		if pr != nil && pr.Merged {
+			mergeSHA = pr.MergeSHA
+		}
+		e.enqueueScorerAfterMerge(ctx, ticket, mergeSHA)
 	}
 	return nil
 }
@@ -1324,3 +1377,7 @@ func HasAll(have, want []string) bool {
 	}
 	return true
 }
+
+// brakeFile, while it exists, stops Assign handing out work.
+// ponytail: fixed path; make it configurable if more than one factory shares a host.
+var brakeFile = "/run/factory-stop"

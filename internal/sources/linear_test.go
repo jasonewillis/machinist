@@ -909,6 +909,28 @@ func TestAReplyRunsTheJobAgainWithTheComment(t *testing.T) {
 	}
 }
 
+func TestAReplyDoesNotRestartAFailedJob(t *testing.T) {
+	p := newPolling(t)
+	job := p.started(t)
+	if _, _, err := p.store.Apply(t.Context(), job.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateFailed}); err != nil {
+		t.Fatal(err)
+	}
+	p.poll(t)
+	p.now = p.now.Add(time.Minute)
+	p.linear.reply("a1", "owain", "Please try again.", p.now)
+	p.poll(t)
+	if got := p.state(t, job.ID); got != tickets.StateFailed {
+		t.Fatalf("job state = %q, want failed", got)
+	}
+	entries, err := p.store.Entries(t.Context(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(tickets.RenderLog(entries), "Please try again.") {
+		t.Fatal("tracker reply became input for a failed job")
+	}
+}
+
 func TestAReplyOnADelegatedIssueRunsTheJobAgain(t *testing.T) {
 	p := newPolling(t)
 	job := p.delegated(t)
