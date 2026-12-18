@@ -335,7 +335,7 @@ function ModelsTab({ current }) {
       <button type="button" className="filter-chip" aria-pressed={!activeStep} onClick={() => setStepFilter("")}>All steps</button>
       {stepNames.map(step => <button key={step} type="button" className="filter-chip" aria-pressed={activeStep === step} onClick={() => setStepFilter(activeStep === step ? "" : step)}>{step}</button>)}
     </div>}
-    {byStep && <p className="spend-note">Suggestions use single-agent attempts for the selected repository and step. Task difficulty may differ, and failures can come from the runner or pipeline. Routing is unchanged.</p>}
+    {byStep && <p className="spend-note">Suggestions count each job once, using only single-agent attempts. The all-attempt rate includes shared work. Failures can come from the runner or pipeline. Routing is unchanged.</p>}
     {rows.length ? <div className="table-scroll">
       <table>
         <thead>
@@ -344,7 +344,7 @@ function ModelsTab({ current }) {
             <th scope="col" className="model-name-col">Harness &amp; recorded model</th>
             {byStep && <th scope="col" className="model-advice">Routing suggestion</th>}
             <th scope="col">Runs / steps</th>
-            <th scope="col">Step pass rate</th>
+            <th scope="col">{byStep ? "All-attempt pass rate" : "Step pass rate"}</th>
             {!byStep && <th scope="col">PR merge rate</th>}
             <th scope="col">Median duration</th>
             <th scope="col">Median cost</th>

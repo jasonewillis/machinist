@@ -498,6 +498,37 @@ func TestStatsRoutingSampleDoesNotCreditSharedSteps(t *testing.T) {
 	}
 }
 
+func TestStatsRoutingSampleCountsRetriesAsOneJob(t *testing.T) {
+	store := openStore(t)
+	ctx := t.Context()
+	at := time.Date(2026, 6, 10, 9, 0, 0, 0, time.UTC)
+	store.SetClock(func() time.Time { return at })
+	ticket, _, err := store.CreateTicket(ctx, request("api:routing-retry"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := []protocol.Agent{{Name: "builder", Harness: "claude", Model: "sonnet"}}
+	runWithStatus(t, store, ticket, RunFailed, Transition{State: StateFailed},
+		protocol.StageResult{Name: "implement", State: RunFailed, Agents: agents})
+	if _, err := store.Rerun(ctx, ticket.ID, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	runTo(t, store, ticket, Transition{State: StateDone},
+		protocol.StageResult{Name: "implement", State: RunSucceeded, Agents: agents})
+	got, err := store.Stats(ctx, 7, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.ModelSteps) != 1 {
+		t.Fatalf("got %d model steps, want 1", len(got.ModelSteps))
+	}
+	row := got.ModelSteps[0]
+	if row.Passed != 1 || row.Failed != 1 || row.RoutingSample == nil ||
+		*row.RoutingSample != (RoutingSample{Jobs: 1, Failed: 1}) {
+		t.Fatalf("attempt metrics and one conservative job vote must remain distinct: %+v", row)
+	}
+}
+
 func TestStatsStewardRetriesAndRescued(t *testing.T) {
 	store := openStore(t)
 	ctx := t.Context()

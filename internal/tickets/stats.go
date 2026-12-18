@@ -149,7 +149,7 @@ type MonthSpend struct {
 	CostPerMergedPR *float64 `json:"cost_per_merged_pr"`
 }
 
-// RoutingSample counts completed single-agent attempts and their distinct jobs.
+// RoutingSample gives each job one vote. A qualified failure outweighs its passes.
 type RoutingSample struct {
 	Jobs   int `json:"jobs"`
 	Passed int `json:"passed"`
@@ -747,9 +747,7 @@ type modelAccum struct {
 	hasCost     bool
 	costUnknown int
 
-	routingJobs   map[string]struct{}
-	routingPassed int
-	routingFailed int
+	routingFailures map[string]bool
 }
 
 // modelStats aggregates agent stage performance by (harness, model) and by
@@ -875,15 +873,10 @@ func (s *Store) modelStats(ctx context.Context, stats *Stats, first time.Time, r
 			record(acc)
 			// Shared outcomes cannot establish how one route performed on its own.
 			if len(agents) == 1 && (state == RunSucceeded || state == RunFailed || state == RunTimedOut) {
-				if acc.routingJobs == nil {
-					acc.routingJobs = map[string]struct{}{}
+				if acc.routingFailures == nil {
+					acc.routingFailures = map[string]bool{}
 				}
-				acc.routingJobs[ticketID] = struct{}{}
-				if state == RunSucceeded {
-					acc.routingPassed++
-				} else {
-					acc.routingFailed++
-				}
+				acc.routingFailures[ticketID] = acc.routingFailures[ticketID] || state != RunSucceeded
 			}
 		}
 	}
@@ -909,9 +902,15 @@ func (s *Store) modelStats(ctx context.Context, stats *Stats, first time.Time, r
 			CostUnknown:    acc.costUnknown,
 		}
 		if acc.key.step != "" {
-			ms.RoutingSample = &RoutingSample{
-				Jobs: len(acc.routingJobs), Passed: acc.routingPassed, Failed: acc.routingFailed,
+			sample := &RoutingSample{Jobs: len(acc.routingFailures)}
+			for _, failed := range acc.routingFailures {
+				if failed {
+					sample.Failed++
+				} else {
+					sample.Passed++
+				}
 			}
+			ms.RoutingSample = sample
 		}
 		if finished := acc.passed + acc.failed; finished > 0 {
 			rate := float64(acc.passed) / float64(finished)

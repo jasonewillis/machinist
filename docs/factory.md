@@ -221,6 +221,7 @@ The web app, runner routing and Dashboard model metrics all resolve and report t
 
 On **Dashboard → Models → By step**, select a repository for routing suggestions.
 Suggestions use completed single-agent attempts for that repository and step name.
+Each job counts once and any failure on that route makes its job vote a failure.
 They do not use PR merge rate, change a route, or identify the failure cause.
 Fewer than five distinct jobs normally yields **Not enough data**. Below 80% pass
 across at least three jobs is **Investigate**. **Use** means at least 20 jobs,

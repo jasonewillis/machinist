@@ -157,7 +157,8 @@ test("Models defaults to step-specific advice without presenting downstream merg
 
   const panel = document.querySelector("#panel-models");
   assert.equal(panel.querySelector('[aria-pressed="true"]').textContent, "By step");
-  assert.match(panel.querySelector("tbody").textContent, /Use19\/20 passed across 20 jobs/);
+  assert.match(panel.querySelector("tbody").textContent, /Use19 of 20 jobs passed without a failed attempt/);
+  assert.match(panel.querySelector("thead").textContent, /All-attempt pass rate/);
   assert.doesNotMatch(panel.querySelector("thead").textContent, /PR merge rate/);
 
   await act(async () => [...panel.querySelectorAll("button")].find(el => el.textContent === "All steps").click());

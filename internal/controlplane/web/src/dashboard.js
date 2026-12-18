@@ -160,8 +160,8 @@ export function routingAdvice(row, repo) {
   if (!repo) return { label: "Not enough data", reason: "Select a repository to see routing suggestions." };
   const { jobs = 0, passed = 0, failed = 0 } = row.routing_sample || {};
   const finished = passed + failed;
-  if (!finished || !jobs) return { label: "Not enough data", reason: "No completed single-agent attempts." };
-  const sample = `${formatCount(passed)}/${formatCount(finished)} passed across ${plural(jobs, "job")}`;
+  if (!jobs || finished !== jobs) return { label: "Not enough data", reason: "No usable single-agent job sample." };
+  const sample = `${formatCount(passed)} of ${plural(jobs, "job")} passed without a failed attempt`;
   const rate = passed / finished;
   if (jobs >= 3 && rate < 0.8) return { label: "Investigate", reason: `${sample}. Check failure causes before expanding use.` };
   if (jobs < 5) return { label: "Not enough data", reason: `${sample}. Need at least 5 jobs to suggest a test.` };

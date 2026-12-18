@@ -590,6 +590,7 @@ test("routing advice uses only solo attempts and distinct jobs, never merge rate
   assert.equal(advice(row(80, 80, 0), ""), "Not enough data");
   assert.equal(advice({ pass_rate: 1, merge_rate: 1, steps: 100 }), "Not enough data");
   assert.equal(advice(row(1, 100, 0)), "Not enough data");
+  assert.equal(advice(row(20, 381, 19)), "Not enough data");
   assert.equal(advice(row(4, 0, 4)), "Investigate");
   assert.equal(advice(row(5, 5, 0)), "Test");
   assert.equal(advice(row(20, 18, 2)), "Test");
