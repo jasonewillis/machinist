@@ -154,6 +154,24 @@ export function modelLabel(entry) {
   return entry?.model || `${harnessLabel(entry?.harness || "")} default`;
 }
 
+// These are advisory thresholds, not a ranking or a runner policy. Merge
+// outcomes and shared agent steps are not evidence of individual performance.
+export function routingAdvice(row, repo) {
+  if (!repo) return { label: "Not enough data", reason: "Select a repository to see routing suggestions." };
+  const { jobs = 0, passed = 0, failed = 0 } = row.routing_sample || {};
+  const finished = passed + failed;
+  if (!jobs || finished !== jobs) return { label: "Not enough data", reason: "No usable single-agent job sample." };
+  const sample = `${formatCount(passed)} of ${plural(jobs, "job")} passed without a failed attempt`;
+  const rate = passed / finished;
+  if (jobs >= 3 && rate < 0.8) return { label: "Investigate", reason: `${sample}. Check failure causes before expanding use.` };
+  if (jobs < 5) return { label: "Not enough data", reason: `${sample}. Need at least 5 jobs to suggest a test.` };
+  if (!row.model || jobs < 20 || rate < 0.95) {
+    const reason = !row.model ? "Pin the model before comparing." : "Use a matched trial before switching.";
+    return { label: "Test", reason: `${sample}. ${reason}` };
+  }
+  return { label: "Use", reason: `${sample}. Reasonable for comparable jobs.` };
+}
+
 // monthSpendOf reads month_spend from /api/v1/stats, falling back to range
 // fields when an older mock omits month_spend.
 export function monthSpendOf(stats) {

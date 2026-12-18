@@ -219,6 +219,17 @@ Override precedence is **step > pipeline > `agents/<name>.md` front matter**:
 The web app, runner routing and Dashboard model metrics all resolve and report the effective
 `harness` and `model` for every step.
 
+On **Dashboard → Models → By step**, select a repository for routing suggestions.
+Suggestions use completed single-agent attempts for that repository and step name.
+Each job counts once and any failure on that route makes its job vote a failure.
+They do not use PR merge rate, change a route, or identify the failure cause.
+Fewer than five distinct jobs normally yields **Not enough data**. Below 80% pass
+across at least three jobs is **Investigate**. **Use** means at least 20 jobs,
+at least 95% pass, and a model setting; other eligible samples show **Test**.
+Check the job mix before switching. The recorded model setting may be an alias;
+median cost and duration still summarize all recorded attempts for the row.
+
+
 ### Pipeline inputs
 
 A pipeline can declare named string parameters beyond `repo` under `inputs:`:

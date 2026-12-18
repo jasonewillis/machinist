@@ -147,3 +147,21 @@ test("Dashboard Overview omits merge gate from detailed metrics summary and body
     ["merge-heading", "execution-heading", "daily-heading"],
   );
 });
+
+test("Models defaults to step-specific advice without presenting downstream merges as model performance", { timeout: 30000 }, async context => {
+  const example = { step: "implement", harness: "claude", model: "example-model", runs: 20, steps: 20,
+    passed: 19, failed: 1, pass_rate: 0.95, merge_rate: 0,
+    routing_sample: { jobs: 20, passed: 19, failed: 1 } };
+  await mountDashboard(context, makeStats({ repo: "owner/app", model_steps: [example], models: [example] }));
+  await act(async () => document.querySelector("#tab-models").click());
+
+  const panel = document.querySelector("#panel-models");
+  assert.equal(panel.querySelector('[aria-pressed="true"]').textContent, "By step");
+  assert.match(panel.querySelector("tbody").textContent, /Use19 of 20 jobs passed without a failed attempt/);
+  assert.match(panel.querySelector("thead").textContent, /All-attempt pass rate/);
+  assert.doesNotMatch(panel.querySelector("thead").textContent, /PR merge rate/);
+
+  await act(async () => [...panel.querySelectorAll("button")].find(el => el.textContent === "All steps").click());
+  assert.match(panel.querySelector("thead").textContent, /PR merge rate/);
+  assert.doesNotMatch(panel.querySelector("thead").textContent, /Routing suggestion/);
+});
