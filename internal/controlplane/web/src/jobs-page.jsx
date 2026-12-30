@@ -714,7 +714,12 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
   }, [staleRepos.join("\n")]);
 
   const canRun = role !== "viewer";
+  const snapshotPending = !controlled && (pageError === "source closure refresh pending; retry shortly" || activeFetched.queryKey !== queryKey);
+  const canActOnSnapshot = canRun && !snapshotPending;
   const bulk = useBulkRerun({ api, onChanged: controlled ? onRetry : retryFetch, onSignedOut });
+  useEffect(() => {
+    if (snapshotPending && bulk.pending && !bulk.busy) bulk.cancelAsk();
+  }, [snapshotPending, bulk.pending, bulk.busy]);
   const visible = view === "board" ? boardTickets : listJobs;
   const selectableIds = visible.filter(ticket => canSelectJob(ticket, running.has(ticket.id))).map(ticket => ticket.id);
   const failedIds = visible.filter(ticket => jobState(ticket, running.has(ticket.id)) === "failed").map(ticket => ticket.id);
@@ -734,7 +739,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  const showBulkBar = canRun && (chosen.length > 0 || bulk.busy || bulk.results.length > 0 || failedIds.length > 0);
+  const showBulkBar = canActOnSnapshot && (chosen.length > 0 || bulk.busy || bulk.results.length > 0 || failedIds.length > 0);
   const shownCount = view === "board" ? boardTickets.length : listJobs.length;
   const coldLoading = !isLoaded && !pageError;
 
@@ -754,7 +759,8 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     </header>
     <LiveDependencies repositories={knownRepos} />
     <EvidencePreview />
-    {pageError && <ErrorBanner message={pageError} onRetry={controlled ? onRetry : retryFetch} retrying={retrying} />}
+    {snapshotPending && isLoaded && !pageError && <p className="page-note" role="status">Refreshing Jobs. Showing last verified counts; actions are unavailable until the refresh settles.</p>}
+    {pageError && <ErrorBanner message={snapshotPending && isLoaded ? "Source closure refresh pending. Showing last verified Jobs counts; actions are unavailable until the refresh settles." : pageError} onRetry={controlled ? onRetry : retryFetch} retrying={retrying} />}
     {coldLoading && <JobsSkeleton view={view} />}
     {isLoaded && !hasAnyJobs && !pageError && <JobsEmpty canRun={canRun} />}
     {hasAnyJobs && <JobFilters counts={counts} sources={sources} source={source} repos={knownRepos} selectedRepos={repos} quick={quick} onSource={changeSource} onRepos={changeRepos} onQuick={changeQuick} />}
@@ -763,8 +769,8 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
       {showBulkBar && <BulkBar count={chosen.length} failedIds={failedIds} bulk={bulk}
         onRun={() => bulk.run(chosen)} />}
       {shownCount > 0 && (view === "board"
-        ? <JobBoard tickets={boardTickets} running={running} progress={progress} doneTotal={boardDoneTotal} onViewList={() => choose("list")} bulk={canRun ? bulk : undefined} canRetry={role !== "viewer"} />
-        : <JobList jobs={listJobs} running={running} pagination={pagination} onPrev={() => goToPage(page - 1)} onNext={() => goToPage(page + 1)} bulk={canRun ? bulk : undefined} />)}
+        ? <JobBoard tickets={boardTickets} running={running} progress={progress} doneTotal={boardDoneTotal} onViewList={() => choose("list")} bulk={canActOnSnapshot ? bulk : undefined} canRetry={canActOnSnapshot} />
+        : <JobList jobs={listJobs} running={running} pagination={pagination} onPrev={() => goToPage(page - 1)} onNext={() => goToPage(page + 1)} bulk={canActOnSnapshot ? bulk : undefined} />)}
     </div>}
   </div>;
 }

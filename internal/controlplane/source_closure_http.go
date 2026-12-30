@@ -2,7 +2,9 @@ package controlplane
 
 import (
 	"context"
+	"errors"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,7 +20,10 @@ const (
 	sourceClosureBatch      = 12
 )
 
+var errSourceClosureRefreshPending = errors.New("source closure refresh pending; retry shortly")
+
 type closureObservation struct {
+	repo          string
 	ticketUpdated time.Time
 	sourceURL     string
 	generation    uint64
@@ -28,8 +33,33 @@ type closureObservation struct {
 
 type sourceClosureCache struct {
 	mu      sync.Mutex
-	refresh sync.Mutex
+	refresh chan struct{}
 	byID    map[string]closureObservation
+}
+
+// acquireRefresh serializes refreshes and their projection snapshots. A Jobs
+// poll that outlives the bounded wait reports pending instead of publishing
+// counts assembled from a batch that is still in flight.
+func (c *sourceClosureCache) acquireRefresh(ctx context.Context) (func(), error) {
+	c.mu.Lock()
+	if c.refresh == nil {
+		c.refresh = make(chan struct{}, 1)
+	}
+	refresh := c.refresh
+	c.mu.Unlock()
+
+	wait, cancel := context.WithTimeout(ctx, jobEvidenceLookupTimeout)
+	defer cancel()
+	select {
+	case refresh <- struct{}{}:
+		if wait.Err() != nil {
+			<-refresh
+			return nil, errSourceClosureRefreshPending
+		}
+		return func() { <-refresh }, nil
+	case <-wait.Done():
+		return nil, errSourceClosureRefreshPending
+	}
 }
 
 // closureIssue requires a same-repository, canonical GitHub issue from the
@@ -52,26 +82,67 @@ func closureIssue(ticket tickets.Ticket) (int, bool) {
 	return n, err == nil && n > 0 && strconv.Itoa(n) == parts[4] && (ticket.IssueNumber == 0 || ticket.IssueNumber == n)
 }
 
-func (c *sourceClosureCache) lookup(ticket tickets.Ticket, now time.Time, generation uint64) (closureObservation, bool) {
+func (c *sourceClosureCache) observation(ticket tickets.Ticket, generation uint64) (closureObservation, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, ok := c.byID[ticket.ID]
-	return entry, ok && now.Before(entry.expires) && entry.ticketUpdated.Equal(ticket.UpdatedAt) &&
+	return entry, ok && entry.ticketUpdated.Equal(ticket.UpdatedAt) &&
 		entry.sourceURL == ticket.SourceURL && entry.generation == generation
 }
 
-func (c *sourceClosureCache) put(id string, observation closureObservation, now time.Time) {
+func (c *sourceClosureCache) lookup(ticket tickets.Ticket, now time.Time, generation uint64) (closureObservation, bool) {
+	entry, matches := c.observation(ticket, generation)
+	return entry, matches && now.Before(entry.expires)
+}
+
+func (c *sourceClosureCache) put(id string, observation closureObservation) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.byID == nil {
 		c.byID = make(map[string]closureObservation)
 	}
-	for key, entry := range c.byID {
-		if !now.Before(entry.expires) {
-			delete(c.byID, key)
+	c.byID[id] = observation
+}
+
+// Retain settled negative observations separately from their retry deadline.
+// Otherwise retrying expired negatives can starve older, never-read candidates.
+// Bound memory to the newest candidate inventory per configured repo, without
+// evicting current candidates while switching repository filters.
+func (c *sourceClosureCache) prune(candidates []tickets.Ticket, generation uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	protected := make(map[string]bool, len(candidates))
+	for _, ticket := range candidates {
+		protected[ticket.ID] = true
+	}
+	counts := make(map[string]int)
+	evictable := make(map[string][]string)
+	for id, entry := range c.byID {
+		if entry.generation != generation {
+			delete(c.byID, id)
+			continue
+		}
+		counts[entry.repo]++
+		if !protected[id] {
+			evictable[entry.repo] = append(evictable[entry.repo], id)
 		}
 	}
-	c.byID[id] = observation
+	for repo, ids := range evictable {
+		excess := counts[repo] - tickets.SourceClosureCandidateLimit
+		if excess <= 0 {
+			continue
+		}
+		sort.Slice(ids, func(i, j int) bool {
+			a, b := c.byID[ids[i]], c.byID[ids[j]]
+			if a.ticketUpdated.Equal(b.ticketUpdated) {
+				return ids[i] < ids[j]
+			}
+			return a.ticketUpdated.Before(b.ticketUpdated)
+		})
+		for _, id := range ids[:min(excess, len(ids))] {
+			delete(c.byID, id)
+		}
+	}
 }
 
 // observedSourceClosures shares a bounded cache across Jobs polling requests.
@@ -84,25 +155,46 @@ func (s *Server) observedSourceClosures(ctx context.Context, filter tickets.Tick
 		return nil, err
 	}
 	generation := s.githubCache.generation()
-	if s.client != nil && s.sourceClosures.refresh.TryLock() {
+	if s.client != nil {
+		releaseRefresh, err := s.sourceClosures.acquireRefresh(ctx)
+		if err != nil {
+			return nil, err
+		}
+		// Keep ownership until after the result map is assembled, not merely
+		// until the last lookup returns.
+		defer releaseRefresh()
+		generation = s.githubCache.generation()
+		defer s.sourceClosures.prune(candidates, generation)
 		func() {
-			defer s.sourceClosures.refresh.Unlock()
 			var group sync.WaitGroup
-			pending := 0
+			var unsettled, retry []tickets.Ticket
+			now := s.currentTime()
 			for _, ticket := range candidates {
+				if _, ok := closureIssue(ticket); !ok || s.configuredEvidenceRepo(ticket.Repo) == "" {
+					continue
+				}
+				entry, matches := s.sourceClosures.observation(ticket, generation)
+				if matches && now.Before(entry.expires) {
+					continue
+				}
+				if !matches || entry.closed.Reason != "" {
+					unsettled = append(unsettled, ticket)
+				} else {
+					retry = append(retry, ticket)
+				}
+			}
+			pending := 0
+			for _, ticket := range append(unsettled, retry...) {
 				repo := s.configuredEvidenceRepo(ticket.Repo)
 				n, ok := closureIssue(ticket)
 				if !ok || repo == "" {
-					continue
-				}
-				if _, fresh := s.sourceClosures.lookup(ticket, s.currentTime(), generation); fresh {
 					continue
 				}
 				group.Go(func() {
 					lookupCtx, cancel := context.WithTimeout(ctx, jobEvidenceLookupTimeout)
 					defer cancel()
 					start := s.currentTime()
-					entry := closureObservation{ticketUpdated: ticket.UpdatedAt, sourceURL: ticket.SourceURL, generation: generation, expires: start.Add(sourceClosureFailureTTL)}
+					entry := closureObservation{repo: strings.ToLower(repo), ticketUpdated: ticket.UpdatedAt, sourceURL: ticket.SourceURL, generation: generation, expires: start.Add(sourceClosureFailureTTL)}
 					if release, err := s.acquireGitHubSlot(lookupCtx); err == nil {
 						defer release()
 						if closure, err := s.client.ReadIssueClosure(lookupCtx, repo, n); err == nil {
@@ -118,8 +210,8 @@ func (s *Server) observedSourceClosures(ctx context.Context, filter tickets.Tick
 						}
 					}
 					// A concurrent repo/auth reload invalidates the observation.
-					if s.githubCache.generation() == generation {
-						s.sourceClosures.put(ticket.ID, entry, s.currentTime())
+					if ctx.Err() == nil && s.githubCache.generation() == generation {
+						s.sourceClosures.put(ticket.ID, entry)
 					}
 				})
 				pending++
@@ -131,10 +223,25 @@ func (s *Server) observedSourceClosures(ctx context.Context, filter tickets.Tick
 		}()
 	}
 	result := make(map[string]tickets.SourceClosure)
+	now := s.currentTime()
 	for _, ticket := range candidates {
-		if closure, ok := s.observedSourceClosure(ticket); ok {
+		if _, ok := closureIssue(ticket); !ok || s.configuredEvidenceRepo(ticket.Repo) == "" {
+			continue
+		}
+		entry, matches := s.sourceClosures.observation(ticket, generation)
+		fresh := matches && now.Before(entry.expires)
+		// An expired negative can only keep the attempt active, never hide
+		// it. Unread or expired positive observations remain pending until
+		// the bounded refresh settles them.
+		if s.client != nil && (!matches || (!fresh && entry.closed.Reason != "")) {
+			return nil, errSourceClosureRefreshPending
+		}
+		if closure, ok := sourceClosureFromObservation(ticket, entry, fresh, now); ok {
 			result[ticket.ID] = closure
 		}
+	}
+	if ctx.Err() != nil || s.githubCache.generation() != generation {
+		return nil, errSourceClosureRefreshPending
 	}
 	return result, nil
 }
@@ -143,8 +250,13 @@ func (s *Server) observedSourceClosure(ticket tickets.Ticket) (tickets.SourceClo
 	if _, ok := closureIssue(ticket); !ok || s.configuredEvidenceRepo(ticket.Repo) == "" {
 		return tickets.SourceClosure{}, false
 	}
-	entry, fresh := s.sourceClosures.lookup(ticket, s.currentTime(), s.githubCache.generation())
-	if !fresh || entry.closed.Reason == "" || entry.closed.ClosedAt.Before(ticket.UpdatedAt) || entry.closed.ClosedAt.After(s.currentTime()) {
+	now := s.currentTime()
+	entry, fresh := s.sourceClosures.lookup(ticket, now, s.githubCache.generation())
+	return sourceClosureFromObservation(ticket, entry, fresh, now)
+}
+
+func sourceClosureFromObservation(ticket tickets.Ticket, entry closureObservation, fresh bool, now time.Time) (tickets.SourceClosure, bool) {
+	if !fresh || entry.closed.Reason == "" || entry.closed.ClosedAt.Before(ticket.UpdatedAt) || entry.closed.ClosedAt.After(now) {
 		return tickets.SourceClosure{}, false
 	}
 	return tickets.SourceClosure{UpdatedAt: ticket.UpdatedAt, ClosedAt: entry.closed.ClosedAt, Reason: entry.closed.Reason}, true

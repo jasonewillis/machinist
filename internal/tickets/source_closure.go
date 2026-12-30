@@ -15,7 +15,9 @@ type SourceClosure struct {
 	Reason    string
 }
 
-const sourceClosureCandidateLimit = 200
+// SourceClosureCandidateLimit bounds the candidate inventory and per-repo
+// observation cache used by the Jobs projection.
+const SourceClosureCandidateLimit = 200
 
 // SourceClosureCandidates is bounded independently of List pagination and
 // quick filters. A failed attempt with an open or unknown linked PR remains
@@ -25,7 +27,7 @@ func (s *Store) SourceClosureCandidates(ctx context.Context, filter TicketFilter
 	where, args := ticketWhere(TicketFilter{Repo: filter.Repo, Repos: filter.Repos, Source: filter.Source})
 	rows, err := s.q().QueryContext(ctx, `SELECT `+ticketColumns+` FROM tickets
  WHERE source='github' AND origin='github' AND state='failed' AND (COALESCE(pr_number,0)=0 OR pr_state='closed')
- AND (`+where+`) ORDER BY updated_at DESC,id DESC LIMIT ?`, append(args, sourceClosureCandidateLimit)...)
+ AND (`+where+`) ORDER BY updated_at DESC,id DESC LIMIT ?`, append(args, SourceClosureCandidateLimit)...)
 	if err != nil {
 		return nil, err
 	}
