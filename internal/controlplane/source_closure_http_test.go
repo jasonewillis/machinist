@@ -399,7 +399,7 @@ func TestSourceClosureObservationRetentionIsBoundedAndIdentityScoped(t *testing.
 	for n := 0; n < tickets.SourceClosureCandidateLimit+sourceClosureBatch; n++ {
 		id := fmt.Sprintf("a-%03d", n)
 		ticket := tickets.Ticket{ID: id, UpdatedAt: now.Add(time.Duration(n) * time.Second), SourceURL: fmt.Sprintf("https://github.com/owner/a/issues/%d", n+1)}
-		cache.put(id, closureObservation{repo: "owner/a", ticketUpdated: ticket.UpdatedAt, sourceURL: ticket.SourceURL, generation: 4, expires: now})
+		cache.put(id, closureObservation{repo: "owner/a", identity: ticket.SourceClosureIdentity(), generation: 4, expires: now})
 		if n >= sourceClosureBatch {
 			protected = append(protected, ticket)
 		}
