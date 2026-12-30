@@ -604,11 +604,16 @@ func TestPostgresMigrationV13AddsEventTypeIndex(t *testing.T) {
 }
 
 func TestPostgresMigrationV14AddsScorerTables(t *testing.T) {
-	last := postgresMigrations[len(postgresMigrations)-1]
-	if last.version != 14 {
-		t.Fatalf("latest postgres migration = v%d, want v14", last.version)
+	var migration postgresMigration
+	for _, candidate := range postgresMigrations {
+		if candidate.version == 14 {
+			migration = candidate
+		}
 	}
-	joined := strings.Join(last.statements, "\n")
+	if migration.version != 14 {
+		t.Fatal("missing postgres migration v14")
+	}
+	joined := strings.Join(migration.statements, "\n")
 	for _, want := range []string{
 		`CREATE TABLE IF NOT EXISTS run_scorer_snapshots`,
 		`CREATE TABLE IF NOT EXISTS scorer_observations`,
@@ -618,6 +623,22 @@ func TestPostgresMigrationV14AddsScorerTables(t *testing.T) {
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("v14 migration missing %q:\n%s", want, joined)
+		}
+	}
+}
+
+func TestPostgresMigrationV15AddsFailureChronology(t *testing.T) {
+	last := postgresMigrations[len(postgresMigrations)-1]
+	if last.version != 15 {
+		t.Fatalf("latest postgres migration = v%d, want v15", last.version)
+	}
+	joined := strings.Join(last.statements, "\n")
+	for _, want := range []string{
+		`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS failed_at TEXT`,
+		`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS failure_generation BIGINT NOT NULL DEFAULT 0`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("v15 migration missing %q:\n%s", want, joined)
 		}
 	}
 }

@@ -23,12 +23,11 @@ const (
 var errSourceClosureRefreshPending = errors.New("source closure refresh pending; retry shortly")
 
 type closureObservation struct {
-	repo          string
-	ticketUpdated time.Time
-	sourceURL     string
-	generation    uint64
-	expires       time.Time
-	closed        ghclient.IssueClosure
+	repo       string
+	identity   tickets.SourceClosureIdentity
+	generation uint64
+	expires    time.Time
+	closed     ghclient.IssueClosure
 }
 
 type sourceClosureCache struct {
@@ -86,8 +85,7 @@ func (c *sourceClosureCache) observation(ticket tickets.Ticket, generation uint6
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, ok := c.byID[ticket.ID]
-	return entry, ok && entry.ticketUpdated.Equal(ticket.UpdatedAt) &&
-		entry.sourceURL == ticket.SourceURL && entry.generation == generation
+	return entry, ok && entry.identity.Matches(ticket) && entry.generation == generation
 }
 
 func (c *sourceClosureCache) lookup(ticket tickets.Ticket, now time.Time, generation uint64) (closureObservation, bool) {
@@ -134,10 +132,10 @@ func (c *sourceClosureCache) prune(candidates []tickets.Ticket, generation uint6
 		}
 		sort.Slice(ids, func(i, j int) bool {
 			a, b := c.byID[ids[i]], c.byID[ids[j]]
-			if a.ticketUpdated.Equal(b.ticketUpdated) {
+			if a.identity.UpdatedAt.Equal(b.identity.UpdatedAt) {
 				return ids[i] < ids[j]
 			}
-			return a.ticketUpdated.Before(b.ticketUpdated)
+			return a.identity.UpdatedAt.Before(b.identity.UpdatedAt)
 		})
 		for _, id := range ids[:min(excess, len(ids))] {
 			delete(c.byID, id)
@@ -194,7 +192,7 @@ func (s *Server) observedSourceClosures(ctx context.Context, filter tickets.Tick
 					lookupCtx, cancel := context.WithTimeout(ctx, jobEvidenceLookupTimeout)
 					defer cancel()
 					start := s.currentTime()
-					entry := closureObservation{repo: strings.ToLower(repo), ticketUpdated: ticket.UpdatedAt, sourceURL: ticket.SourceURL, generation: generation, expires: start.Add(sourceClosureFailureTTL)}
+					entry := closureObservation{repo: strings.ToLower(repo), identity: ticket.SourceClosureIdentity(), generation: generation, expires: start.Add(sourceClosureFailureTTL)}
 					if release, err := s.acquireGitHubSlot(lookupCtx); err == nil {
 						defer release()
 						if closure, err := s.client.ReadIssueClosure(lookupCtx, repo, n); err == nil {
@@ -256,8 +254,9 @@ func (s *Server) observedSourceClosure(ticket tickets.Ticket) (tickets.SourceClo
 }
 
 func sourceClosureFromObservation(ticket tickets.Ticket, entry closureObservation, fresh bool, now time.Time) (tickets.SourceClosure, bool) {
-	if !fresh || entry.closed.Reason == "" || entry.closed.ClosedAt.Before(ticket.UpdatedAt) || entry.closed.ClosedAt.After(now) {
+	cutoff := entry.identity.FailureCutoff()
+	if !fresh || !entry.identity.Matches(ticket) || cutoff.IsZero() || entry.closed.Reason == "" || entry.closed.ClosedAt.Before(cutoff) || entry.closed.ClosedAt.After(now) {
 		return tickets.SourceClosure{}, false
 	}
-	return tickets.SourceClosure{UpdatedAt: ticket.UpdatedAt, ClosedAt: entry.closed.ClosedAt, Reason: entry.closed.Reason}, true
+	return tickets.SourceClosure{SourceClosureIdentity: entry.identity, ClosedAt: entry.closed.ClosedAt, Reason: entry.closed.Reason}, true
 }
