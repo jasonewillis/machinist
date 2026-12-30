@@ -1053,3 +1053,44 @@ test("opted-in dependency refresh is visible-panel only and remains read-only", 
   await act(async () => { panel.open = false; panel.dispatchEvent(new window.Event("toggle", {bubbles:true})); });
   assert.equal(intervals.size, 0);
 });
+
+test("Closed source history stays visible while active Failed and Review counts shrink accurately", { timeout: 30000 }, async context => {
+  const { dom, cleanup } = setupDOM("board");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+  const closed = Array.from({length: 6}, (_, i) => ({
+    ...makeTicket(i + 1, { state: "failed", source: "github" }),
+    source_url: `https://github.com/owner/repo/issues/${i+1}`,
+    source_closure_reason: i === 5 ? "not_planned" : "completed",
+    source_closed_at: "2026-11-24T12:01:00Z",
+  }));
+  const jobs = [...closed,
+    ...Array.from({length: 7}, (_, i) => makeTicket(i + 20, { state: "failed", source: "github" })),
+    ...Array.from({length: 7}, (_, i) => makeTicket(i + 40, { state: "pr_ready", source: "github" }))];
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  await act(async () => root.render(React.createElement(JobsPage, { tickets: jobs, loaded: true, role: "admin" })));
+  const columnCount = key => document.querySelector(`#board-${key} .board-count`)?.textContent;
+  assert.equal(columnCount("needs_you"), "7");
+  assert.equal(columnCount("failed"), "7");
+  assert.equal(columnCount("source_closed"), "6");
+  assert.equal(columnCount("done"), "0");
+  assert.equal(document.querySelector('[data-filter="failed"] .filter-chip-count').textContent, "7");
+  assert.equal(document.querySelector('[data-filter="source_closed"] .filter-chip-count').textContent, "6");
+  const history = document.querySelector('[aria-labelledby="board-source_closed"]');
+  assert.match(history.textContent, /Attempt failed; source closed as completed. Delivery not verified./);
+  assert.match(history.textContent, /Attempt failed; source closed as not planned./);
+  assert.equal(history.querySelectorAll(".board-card-actions").length, 0);
+  assert.equal([...history.querySelectorAll('input[type="checkbox"]')].every(input => input.disabled), true);
+  await act(async () => [...document.querySelectorAll(".page-actions button")].find(button => button.textContent.includes("List"))
+    .dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+  await act(async () => document.querySelector('[data-filter="source_closed"]').dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+  assert.equal(document.querySelectorAll("table.jobs tbody tr").length, 6);
+  assert.match(document.querySelector("table.jobs").textContent, /Closed source/);
+  assert.match(document.querySelector("table.jobs").textContent, /Delivery not verified/);
+});

@@ -71,7 +71,7 @@ function JobNextStep({ ticket, running, state }) {
   const { label, url, detail } = action;
   return <>
     <a className="job-recovery-hint"
-      title={url ? "Based on the last recorded PR status. Nothing starts automatically." : undefined}
+      title={url ? (state === "source_closed" ? "Verified source closure, not delivery of this attempt." : "Based on the last recorded PR status. Nothing starts automatically.") : undefined}
       href={url || jobHref(ticket.id)} target={url ? "_blank" : undefined}
       rel={url ? "noreferrer" : undefined}>{label}</a>
     {detail && <span className="job-next-reason">{detail}</span>}
@@ -305,7 +305,7 @@ function JobCard({ ticket, state, showState, progress, now, select, canRetry = f
       <PRChip ticket={ticket} />
       <RiskBadge ticket={ticket} />
     </div>}
-    {["failed", "needs_you", "waiting", "waiting_for_ci"].includes(state) && <div className="board-card-next" aria-label="Next step">
+    {["failed", "needs_you", "waiting", "waiting_for_ci", "source_closed"].includes(state) && <div className="board-card-next" aria-label="Next step">
       <strong>Next step</strong>
       <JobNextStep ticket={ticket} state={state} />
     </div>}
@@ -321,14 +321,14 @@ function JobBoard({ tickets, running, progress, doneTotal, onViewList, bulk, can
   const cappedDone = totalDone > board.done.length;
   const boardOrder = boardColumns.flatMap(column => board[column.key].filter(job => canSelectJob(job.ticket, running.has(job.ticket.id))).map(job => job.ticket.id));
   const now = useNow(board.running.length > 0);
-  return <div className="board">
-    {boardColumns.map(column => {
+  return <div className="board" data-source-closed={board.source_closed.length > 0 || undefined}>
+    {boardColumns.filter(column => column.key !== "source_closed" || board.source_closed.length > 0).map(column => {
       const cards = board[column.key];
       const count = column.key === "done" ? totalDone : cards.length;
       return <section key={column.key} className="board-column" aria-labelledby={`board-${column.key}`}>
         <h2 id={`board-${column.key}`} className="board-column-head"><span className="board-column-name"><span className="board-dot" data-column={column.key} aria-hidden="true" />{column.label}</span><span className="board-count">{count}</span></h2>
         {cards.length
-          ? <ul className="board-cards">{cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || job.state === "waiting_for_ci"} progress={progress.get(job.ticket.id)} now={now} canRetry={canRetry}
+          ? <ul className="board-cards">{cards.map(job => <JobCard key={job.ticket.id} {...job} showState={column.key === "done" || column.key === "source_closed" || job.state === "waiting_for_ci"} progress={progress.get(job.ticket.id)} now={now} canRetry={canRetry}
             select={bulk ? { selectable: canSelectJob(job.ticket, running.has(job.ticket.id)) && !bulk.busy, selected: bulk.selected.has(job.ticket.id), onToggle: bulk.toggle, order: boardOrder } : undefined} />)}</ul>
           : <p className="board-empty">None</p>}
         {column.key === "done" && cappedDone && <div className="board-column-foot">
@@ -462,7 +462,7 @@ function JobsSkeleton({ view }) {
     </div>
     {view === "board"
       ? <div className="board" aria-hidden="true">
-        {boardColumns.map((column, colIndex) => <div key={column.key} className="board-column">
+        {boardColumns.filter(column => column.key !== "source_closed").map((column, colIndex) => <div key={column.key} className="board-column">
           <div className="board-column-head">
             <span className="board-column-name"><span className="board-dot" data-column={column.key} />{column.label}</span>
             <span className="skeleton skeleton-dot" />
@@ -564,7 +564,7 @@ export function JobsPage({ tickets, runners = [], loaded, error, role = "admin",
     let stopped = false;
     let timer;
     let initialDone = false;
-    const path = ticketsPath({ view, source, repos, quick, page, pageSize, doneLimit: boardDoneLimit });
+    const path = ticketsPath({ view, source, repos, quick, page, pageSize, doneLimit: boardDoneLimit, reconcile: true });
     const cached = viewCacheRef.current.get(queryKey);
     if (cached) setFetched(cached);
     if (fetchedLoadedRef.current) setRefreshing(true);

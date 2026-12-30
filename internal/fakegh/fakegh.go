@@ -243,6 +243,12 @@ func (g *GitHub) SetIssue(number int, title, body string) {
 	g.write("issue-"+strconv.Itoa(number), map[string]string{"title": title, "body": body})
 }
 
+// SetIssueEvidence sets the structured issue response used by read-only checks.
+func (g *GitHub) SetIssueEvidence(number int, body map[string]any) {
+	g.t.Helper()
+	g.write("issue-"+strconv.Itoa(number), body)
+}
+
 // SetIssuePR makes an issue number belong to a PR.
 func (g *GitHub) SetIssuePR(number int) {
 	g.t.Helper()

@@ -291,18 +291,22 @@ type Ticket struct {
 	// name such as linear.
 	Origin string `json:"source"`
 	// SourceURL links to the issue or message the job came from, if any.
-	SourceURL   string            `json:"source_url,omitempty"`
-	Repo        string            `json:"repo"`
-	BaseBranch  string            `json:"base_branch,omitempty"`
-	IssueNumber int               `json:"issue_number,omitempty"`
-	Title       string            `json:"title"`
-	State       string            `json:"state"`
-	Agent       string            `json:"agent"`
-	Harness     string            `json:"harness,omitempty"`
-	Model       string            `json:"model,omitempty"`
-	RunsOn      []string          `json:"runs_on,omitempty"`
-	Vars        map[string]string `json:"vars,omitempty"`
-	PRNumber    int               `json:"pr_number,omitempty"`
+	SourceURL string `json:"source_url,omitempty"`
+	// SourceClosureReason and SourceClosedAt are read-only tracker observations,
+	// distinct from the persisted attempt State.
+	SourceClosureReason string            `json:"source_closure_reason,omitempty"`
+	SourceClosedAt      *time.Time        `json:"source_closed_at,omitempty"`
+	Repo                string            `json:"repo"`
+	BaseBranch          string            `json:"base_branch,omitempty"`
+	IssueNumber         int               `json:"issue_number,omitempty"`
+	Title               string            `json:"title"`
+	State               string            `json:"state"`
+	Agent               string            `json:"agent"`
+	Harness             string            `json:"harness,omitempty"`
+	Model               string            `json:"model,omitempty"`
+	RunsOn              []string          `json:"runs_on,omitempty"`
+	Vars                map[string]string `json:"vars,omitempty"`
+	PRNumber            int               `json:"pr_number,omitempty"`
 	// PreviousPRNumber is the highest pull request number that merged or closed
 	// before a rerun or reply cleared it, so later runs on the reused branch do
 	// not re-attach historical pull requests.
@@ -1309,7 +1313,9 @@ func (s *Store) TicketBySourceKey(ctx context.Context, key string) (Ticket, erro
 
 // TicketFilter picks the tickets a list shows. An empty field matches all.
 type TicketFilter struct {
-	State string
+	// SourceClosures is verified, fresh tracker evidence for this response only.
+	SourceClosures map[string]SourceClosure
+	State          string
 	// States, when non-empty, matches tickets in any of these states, including
 	// "running" and "queued" which distinguish working tickets held by a runner.
 	States []string
@@ -1331,13 +1337,14 @@ type TicketFilter struct {
 
 // TicketCounts counts jobs in each UI quick filter within the current repo and source.
 type TicketCounts struct {
-	Queued      int `json:"queued"`
-	Running     int `json:"running"`
-	Waiting     int `json:"waiting"`
-	Done        int `json:"done"`
-	Failed      int `json:"failed"`
-	NeedsPerson int `json:"needs_person"`
-	Cancelled   int `json:"cancelled"`
+	Queued       int `json:"queued"`
+	Running      int `json:"running"`
+	Waiting      int `json:"waiting"`
+	Done         int `json:"done"`
+	Failed       int `json:"failed"`
+	SourceClosed int `json:"source_closed"`
+	NeedsPerson  int `json:"needs_person"`
+	Cancelled    int `json:"cancelled"`
 }
 
 // TicketPage is one page of tickets, with the total matching count and
@@ -1411,6 +1418,14 @@ func ticketWhere(filter TicketFilter) (string, []any) {
 				parts = append(parts, `(state='working' AND `+runningTicketExpr+`)`)
 			case "queued":
 				parts = append(parts, `(state='working' AND NOT `+runningTicketExpr+`)`)
+			case "source_closed":
+				clause, closureArgs := sourceClosureClause(filter.SourceClosures)
+				parts = append(parts, clause)
+				args = append(args, closureArgs...)
+			case StateFailed:
+				clause, closureArgs := sourceClosureClause(filter.SourceClosures)
+				parts = append(parts, "(state='failed' AND NOT ("+clause+"))")
+				args = append(args, closureArgs...)
 			default:
 				parts = append(parts, `state=?`)
 				args = append(args, state)
@@ -1444,7 +1459,7 @@ func scanTickets(rows *sql.Rows) ([]Ticket, error) {
 	return found, rows.Err()
 }
 
-func ticketSummary(ctx context.Context, q querier, repos []string, source string) (TicketCounts, []string, []string, error) {
+func ticketSummary(ctx context.Context, q querier, repos []string, source string, closures map[string]SourceClosure) (TicketCounts, []string, []string, error) {
 	var counts TicketCounts
 	repoSQL, repoArgs := ticketRepoClause(repos)
 	if repoSQL == "" {
@@ -1486,6 +1501,16 @@ func ticketSummary(ctx context.Context, q querier, repos []string, source string
 	}
 	if err := rows.Err(); err != nil {
 		return counts, nil, nil, err
+	}
+	rows.Close()
+	if len(closures) > 0 {
+		clause, closureArgs := sourceClosureClause(closures)
+		countArgs := append(append(append([]any{}, repoArgs...), source, source), closureArgs...)
+		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM tickets WHERE `+repoSQL+
+			` AND (?='' OR origin=?) AND `+clause, countArgs...).Scan(&counts.SourceClosed); err != nil {
+			return counts, nil, nil, err
+		}
+		counts.Failed -= counts.SourceClosed
 	}
 
 	sourceRows, err := q.QueryContext(ctx, `SELECT DISTINCT origin FROM tickets WHERE origin<>'' AND `+repoSQL+` ORDER BY origin`, repoArgs...)
@@ -1559,10 +1584,11 @@ func (s *Store) ListTicketsPage(ctx context.Context, filter TicketFilter) (Ticke
 			return err
 		}
 
-		counts, sources, repos, err := ticketSummary(ctx, tx, filterRepos(filter), filter.Source)
+		counts, sources, repos, err := ticketSummary(ctx, tx, filterRepos(filter), filter.Source, filter.SourceClosures)
 		if err != nil {
 			return err
 		}
+		applySourceClosures(found, filter.SourceClosures)
 		page = TicketPage{
 			Tickets: found,
 			Total:   total,
@@ -1621,7 +1647,7 @@ func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneL
 			return err
 		}
 
-		counts, sources, repos, err := ticketSummary(ctx, tx, filterRepos(filter), filter.Source)
+		counts, sources, repos, err := ticketSummary(ctx, tx, filterRepos(filter), filter.Source, filter.SourceClosures)
 		if err != nil {
 			return err
 		}
@@ -1629,6 +1655,7 @@ func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneL
 		combined := make([]Ticket, 0, len(active)+len(done))
 		combined = append(combined, active...)
 		combined = append(combined, done...)
+		applySourceClosures(combined, filter.SourceClosures)
 		page = TicketPage{
 			Tickets:   combined,
 			Total:     len(active) + doneTotal,

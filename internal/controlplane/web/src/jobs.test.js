@@ -170,8 +170,8 @@ test("quick filters pick jobs by state, and count within the source", () => {
   assert.deepEqual(pick("needs_person"), ["gate", "review"]);
   assert.deepEqual(pick("cancelled"), ["stop"]);
   assert.deepEqual(filterJobs(tickets, { source: "linear", quick: "done" }, running).map(job => job.id), ["review"]);
-  assert.deepEqual(quickCounts(tickets, "", running), { running: 1, done: 2, failed: 1, needs_person: 2, cancelled: 1 });
-  assert.deepEqual(quickCounts(tickets, "linear", running), { running: 1, done: 1, failed: 0, needs_person: 2, cancelled: 0 });
+  assert.deepEqual(quickCounts(tickets, "", running), { running: 1, done: 2, failed: 1, source_closed: 0, needs_person: 2, cancelled: 1 });
+  assert.deepEqual(quickCounts(tickets, "linear", running), { running: 1, done: 1, failed: 0, source_closed: 0, needs_person: 2, cancelled: 0 });
 });
 
 test("a job's pull request chip has its number, state and GitHub link", () => {
@@ -256,9 +256,9 @@ test("filterJobs and quickCounts scope to the chosen repos alongside source and 
   assert.deepEqual(ids({ repos: ["acme/a", "acme/b"], quick: "failed" }), ["a1", "b1"]);
   assert.deepEqual(ids({ repos: ["acme/a", "acme/b"], source: "web" }), ["a1", "b1"]);
   assert.deepEqual(ids({ repos: ["acme/none"] }), []);
-  assert.deepEqual(quickCounts(tickets, "", new Set(), ["acme/a", "acme/b"]), { running: 0, done: 1, failed: 2, needs_person: 0, cancelled: 0 });
-  assert.deepEqual(quickCounts(tickets, "web", new Set(), ["acme/b", "acme/c"]), { running: 0, done: 0, failed: 2, needs_person: 0, cancelled: 0 });
-  assert.deepEqual(quickCounts(tickets), { running: 0, done: 1, failed: 3, needs_person: 0, cancelled: 0 });
+  assert.deepEqual(quickCounts(tickets, "", new Set(), ["acme/a", "acme/b"]), { running: 0, done: 1, failed: 2, source_closed: 0, needs_person: 0, cancelled: 0 });
+  assert.deepEqual(quickCounts(tickets, "web", new Set(), ["acme/b", "acme/c"]), { running: 0, done: 0, failed: 2, source_closed: 0, needs_person: 0, cancelled: 0 });
+  assert.deepEqual(quickCounts(tickets), { running: 0, done: 1, failed: 3, source_closed: 0, needs_person: 0, cancelled: 0 });
 });
 
 test("paginationOf computes page bounds and navigation flags beyond 200 jobs", () => {
@@ -336,4 +336,32 @@ test("review routing describes recorded blockers without granting merge readines
   assert.equal(jobNextAction({...withHold("auto-merge is off"), pr_state:"merged"}).label, "Verify shipped change");
   assert.equal(jobNextAction({...withHold("auto-merge is off"), pr_state:"closed"}).label, "Check why PR closed");
   assert.equal(jobNextAction({...ticket, repo: "invalid/#fragment"}).url, undefined);
+});
+
+
+test("closed source work leaves active failures without pretending the attempt succeeded", () => {
+  const closed = Array.from({ length: 6 }, (_, i) => ({
+    id: "closed-" + i, state: "failed", source: "github", repo: "owner/repo",
+    source_url: "https://github.com/owner/repo/issues/" + (i + 1),
+    source_closure_reason: i === 5 ? "not_planned" : "completed",
+    source_closed_at: "2026-01-01T10:10:00Z",
+  }));
+  const failed = Array.from({ length: 7 }, (_, i) => ({ id: "failed-" + i, state: "failed" }));
+  const review = Array.from({ length: 7 }, (_, i) => ({ id: "review-" + i, state: "pr_ready" }));
+  const tickets = [...closed, ...failed, ...review];
+  const board = boardOf(tickets);
+  assert.equal(board.failed.length, 7);
+  assert.equal(board.needs_you.length, 7);
+  assert.equal(board.source_closed.length, 6);
+  assert.equal(board.done.length, 0);
+  assert.equal(quickCounts(tickets).failed, 7);
+  assert.equal(quickCounts(tickets).source_closed, 6);
+  assert.equal(filterJobs(tickets, { quick: "failed" }).length, 7);
+  assert.equal(filterJobs(tickets, { quick: "source_closed" }).length, 6);
+  assert.equal(filterJobs(tickets, { quick: "failed,source_closed" }).length, 13);
+  assert.equal(jobState({ ...closed[0], source_closure_reason: "unknown" }), "failed");
+  assert.equal(jobState({ ...closed[0], source_closed_at: undefined }), "failed");
+  assert.equal(jobState({ ...closed[0], state: "pr_ready" }), "needs_you");
+  assert.equal(ticketsPath({ quick: "source_closed", reconcile: true }),
+    "/api/v1/tickets?state=source_closed&view=board&done_limit=20&reconcile=1");
 });

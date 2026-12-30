@@ -6,7 +6,7 @@ import { AgentBadges } from "./agent-badge.jsx";
 import { harnessList, labelList, waitingForRunner } from "./agents.js";
 import { restartBlockedByGate, restartBlockedByLinkedPR } from "./bulk-rerun.js";
 import { State, relativeTime, useNow } from "./display.jsx";
-import { failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, stateLabels, resumableStep } from "./jobs.js";
+import { failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, sourceClosureDetail, stateLabels, resumableStep } from "./jobs.js";
 import { RiskBadge } from "./risk-badge.jsx";
 import { jobHref } from "./routes.js";
 import { retryHref } from "./retry.js";
@@ -768,7 +768,7 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
   const original = sourceLink(ticket);
   const prompt = entries.find(entry => entry.kind === "request")?.body || "";
   const result = [...runs].reverse().find(run => run.report?.summary)?.report.summary || "";
-  const failure = state === "failed" ? failureReason(entries) : "";
+  const failure = ticket.state === "failed" ? failureReason(entries) : "";
   const grouped = groupExecutions(runs);
   const executions = grouped
     .map((group, idx) => ({
@@ -797,7 +797,7 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
       </div>
       <div className="job-actions">
         <State value={state} />
-        {canRun && finished && state !== "failed" && !gateHeld && !linkHeld && <RunAgain ticketID={ticket.id} onDone={onChange} onSignedOut={onSignedOut} />}
+        {canRun && finished && state !== "failed" && state !== "source_closed" && !gateHeld && !linkHeld && <RunAgain ticketID={ticket.id} onDone={onChange} onSignedOut={onSignedOut} />}
 
         {canRun && canCancel && <CancelJob ticketID={ticket.id} onDone={onChange} onSignedOut={onSignedOut} />}
         {isAdmin && finished && <DeleteJob ticketID={ticket.id} onSignedOut={onSignedOut} />}
@@ -806,7 +806,8 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
     {state === "cancelled" && gateHeld && <p className="page-note" role="status">
       This job cannot restart because its approval gate {ticket.gate.decision === "denied" ? "was denied" : "timed out"}.
     </p>}
-    {finished && linkHeld && <p className="page-note" role="status">{shipped ? "The linked PR already merged. No rerun needed." : "Check the linked PR before starting more work."}</p>}
+    {state === "source_closed" && <p className="page-note" role="status">{sourceClosureDetail(ticket)} <a href={original} target="_blank" rel="noreferrer">View source issue.</a></p>}
+    {finished && linkHeld && state !== "source_closed" && <p className="page-note" role="status">{shipped ? "The linked PR already merged. No rerun needed." : "Check the linked PR before starting more work."}</p>}
     {canRun && state === "failed" && !shipped && <AssistedRecovery ticketID={ticket.id} recovery={detail.recovery} linkedPR={pr} onDone={onChange} onSignedOut={onSignedOut} />}
     <dl className="job-facts">
       <div><dt>Source</dt><dd className="job-source"><Source source={ticket.source} />{original && <a href={original} target="_blank" rel="noreferrer">{sourceLinkText(original)}<ArrowUpRight className="size-3.5" aria-hidden="true" /></a>}</dd></div>
@@ -829,7 +830,7 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
       <p className="prose"><Linked text={failure} /></p>
     </section>}
     <MergeGatePanel ticket={ticket} />
-    {result && !failure && isFinished(state) && <section className="panel" aria-labelledby="job-result"><h2 id="job-result" className="label">Result</h2><p className="prose"><Linked text={result} /></p></section>}
+    {result && !failure && state !== "source_closed" && isFinished(state) && <section className="panel" aria-labelledby="job-result"><h2 id="job-result" className="label">Result</h2><p className="prose"><Linked text={result} /></p></section>}
     {prompt && <details className="panel prompt"><summary className="label">Prompt</summary><p className="prose">{prompt}</p></details>}
     {executions.length ? executions.map(({ runs: execRuns, number, nextExecutionStartedAt }, index) => (
       <Fragment key={execRuns[0].id}>

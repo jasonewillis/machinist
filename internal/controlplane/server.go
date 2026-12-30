@@ -75,6 +75,7 @@ type Server struct {
 	githubAPIBase          string
 	oauthHTTPClient        *http.Client
 	githubCache            githubLookupCache
+	sourceClosures         sourceClosureCache
 	githubSem              chan struct{}
 	leaderCfg              leaderConfig
 	bgWorkers              func(context.Context)
