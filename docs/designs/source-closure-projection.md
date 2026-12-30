@@ -29,7 +29,21 @@ merge and dispatch policies are unchanged.
 The Jobs API opts into the projection with `reconcile=1`. Evidence is
 cached in memory for up to five minutes and failed lookups for one minute.
 There is one bounded refresh at a time, at most 12 candidates per refresh,
-within the existing GitHub lookup concurrency and timeout. The 200 most
+within the existing GitHub lookup concurrency and timeout. Concurrent
+reconciled requests wait up to five seconds for the active refresh; if
+that wait expires or is cancelled, the API returns a pending 503 without
+counts. A batch that leaves eligible candidates unobserved also returns
+pending until subsequent polls settle the remaining evidence. Parent-
+cancelled lookups do not populate the failure cache; auth/repository
+generation changes invalidate the whole snapshot. A settled negative keeps
+the exact ticket active even after its retry deadline; it is never fresh
+closure evidence. Unread and expired positive observations take priority
+over expired negative retries, so repeated failures cannot starve older
+candidates. The cache retains up to 200 observation markers per repository
+and checks ticket identity and generation on every read. Jobs retains its last verified snapshot with an explicit
+pending notice and disables actions on those counts until a successful
+refresh. No partially refreshed projection is published as authoritative
+counts. The 200 most
 recent failed GitHub candidates in the selected repository/source scope
 are eligible for lookup; older or unverified attempts stay active rather
 than being hidden. A newer ticket generation cannot reuse an old

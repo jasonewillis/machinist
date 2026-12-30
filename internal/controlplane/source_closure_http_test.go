@@ -1,9 +1,11 @@
 package controlplane
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,9 @@ import (
 func TestJobsSourceClosureReconcilesWithoutChangingAttempts(t *testing.T) {
 	f := newFixture(t)
 	f.server.config.GitHub.Repositories = []string{"owner/repo"}
+	// Allow every candidate to reach the fake GitHub concurrently so selected
+	// blocked lookups cannot starve the deliberately unblocked observation.
+	f.server.githubSem = make(chan struct{}, sourceClosureBatch)
 	failedAt := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	now := failedAt.Add(30 * time.Minute)
 	f.store.SetClock(func() time.Time { return failedAt })
@@ -134,6 +139,54 @@ func TestJobsSourceClosureReconcilesWithoutChangingAttempts(t *testing.T) {
 		!strings.Contains(string(raw), `"state":"failed"`) {
 		t.Fatalf("history detail: %d %s", res.StatusCode, raw)
 	}
+	// All six closed observations expire together. Allow one to settle while
+	// five are blocked: the old concurrent GET reported 12 Failed / 1 Closed
+	// source, despite no source changing since the 7 / 6 snapshot.
+	now = now.Add(sourceClosureTTL + time.Second)
+	release := f.github.BlockIssues(2, 3, 4, 5, 6)
+	defer release()
+	concurrent := func(ctx context.Context) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/tickets?repo=owner%2Frepo&reconcile=1&view=board", nil).WithContext(ctx)
+		rec := httptest.NewRecorder()
+		f.server.listTickets(rec, req, "")
+		return rec
+	}
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- concurrent(t.Context()) }()
+	deadline := time.After(3 * time.Second)
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if _, ok := f.server.observedSourceClosure(originals[0]); ok {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("unblocked observation did not settle")
+		case <-tick.C:
+		}
+	}
+	wait, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	pending := concurrent(wait)
+	if pending.Code != http.StatusServiceUnavailable || strings.Contains(pending.Body.String(), `"counts"`) {
+		t.Fatalf("concurrent refresh returned authoritative partial counts: %d %s", pending.Code, pending.Body.String())
+	}
+	joined := make(chan *httptest.ResponseRecorder, 1)
+	go func() { joined <- concurrent(t.Context()) }()
+	release()
+	for _, response := range []<-chan *httptest.ResponseRecorder{first, joined} {
+		select {
+		case rec := <-response:
+			var got tickets.TicketPage
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil ||
+				got.Counts.Failed != 7 || got.Counts.SourceClosed != 6 || got.Counts.NeedsPerson != 7 {
+				t.Fatalf("settled concurrent count: %d %s", rec.Code, rec.Body.String())
+			}
+		case <-time.After(7 * time.Second):
+			t.Fatal("refresh or join did not finish")
+		}
+	}
 	// A reopened source and a reopened original PR become active again as
 	// soon as the cache refreshes. Failed reads likewise cannot hide work.
 	now = now.Add(sourceClosureTTL + time.Second)
@@ -163,5 +216,217 @@ func TestClosureIssueRejectsUnverifiedIdentity(t *testing.T) {
 	base.IssueNumber = 2
 	if _, ok := closureIssue(base); ok {
 		t.Fatal("trusted mismatched issue identity")
+	}
+}
+
+func TestJobsSourceClosurePendingAcrossBatchesAndGeneration(t *testing.T) {
+	f := newFixture(t)
+	f.server.config.GitHub.Repositories = []string{"owner/repo"}
+	f.server.githubSem = make(chan struct{}, sourceClosureBatch)
+	failedAt := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	now := failedAt.Add(time.Hour)
+	f.store.SetClock(func() time.Time { return failedAt })
+	f.server.now = func() time.Time { return now }
+	for n := 1; n <= 13; n++ {
+		u := fmt.Sprintf("https://github.com/owner/repo/issues/%d", n)
+		ticket, _, err := f.store.CreateTicket(t.Context(), tickets.NewTicket{
+			Source: "github", Origin: "github", Repo: "owner/repo", SourceURL: u,
+			Title: "Synthetic work", Body: "Synthetic request", Agent: "default", CreatedBy: "alice",
+			SourceKey: fmt.Sprintf("github:issue:owner/repo#%d", n),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := f.store.Apply(t.Context(), ticket.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateFailed}); err != nil {
+			t.Fatal(err)
+		}
+		f.github.SetIssueEvidence(n, map[string]any{"number": n, "html_url": u, "state": "closed", "state_reason": "completed", "closed_at": failedAt.Add(time.Minute)})
+	}
+	call := func(ctx context.Context) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/tickets?repo=owner%2Frepo&reconcile=1&view=board", nil).WithContext(ctx)
+		f.server.listTickets(rec, req, "")
+		return rec
+	}
+	assertPending := func(rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), `"counts"`) {
+			t.Fatalf("expected pending without counts: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	assertClosed := func(rec *httptest.ResponseRecorder) {
+		t.Helper()
+		var page tickets.TicketPage
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &page) != nil || page.Counts.SourceClosed != 13 || page.Counts.Failed != 0 {
+			t.Fatalf("expected 13 verified closures: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	countIssueReads := func() int {
+		count := 0
+		for _, call := range f.github.Calls() {
+			if strings.HasPrefix(call, "api --method GET repos/owner/repo/issues/") {
+				count++
+			}
+		}
+		return count
+	}
+	assertTwoBatches := func() {
+		t.Helper()
+		before := countIssueReads()
+		assertPending(call(t.Context()))
+		if got := countIssueReads() - before; got != sourceClosureBatch {
+			t.Fatalf("refresh used %d issue reads instead of %d", got, sourceClosureBatch)
+		}
+		assertClosed(call(t.Context()))
+	}
+	assertTwoBatches()
+	now = now.Add(sourceClosureTTL + time.Second)
+	assertTwoBatches()
+
+	// Block every lookup to make both a parent cancellation and a new auth
+	// generation deterministic, independently of which 12 candidates rank first.
+	all := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}
+	runInterrupted := func(cancelParent bool) {
+		t.Helper()
+		now = now.Add(sourceClosureTTL + time.Second)
+		release := f.github.BlockIssues(all...)
+		defer release()
+		before := countIssueReads()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		first := make(chan *httptest.ResponseRecorder, 1)
+		go func() { first <- call(ctx) }()
+		deadline := time.After(3 * time.Second)
+		tick := time.NewTicker(5 * time.Millisecond)
+		defer tick.Stop()
+		for countIssueReads() == before {
+			select {
+			case <-deadline:
+				t.Fatal("blocked lookups did not start")
+			case <-tick.C:
+			}
+		}
+		if cancelParent {
+			cancel()
+		} else {
+			f.server.githubCache.clear()
+		}
+		release()
+		select {
+		case rec := <-first:
+			assertPending(rec)
+		case <-time.After(7 * time.Second):
+			t.Fatal("interrupted refresh did not return")
+		}
+		// All 13 must be looked up again. A cancelled or old-generation
+		// result must not cache an authoritative negative.
+		assertTwoBatches()
+	}
+	runInterrupted(false)
+	runInterrupted(true)
+}
+
+func TestJobsSourceClosureNegativeTTLDoesNotStarveHealthyOlderCandidates(t *testing.T) {
+	f := newFixture(t)
+	f.server.config.GitHub.Repositories = []string{"owner/repo"}
+	f.server.githubSem = make(chan struct{}, sourceClosureBatch)
+	base := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	failedAt := base
+	now := base.Add(time.Hour)
+	f.store.SetClock(func() time.Time { return failedAt })
+	f.server.now = func() time.Time { return now }
+	for n := 1; n <= 120; n++ {
+		// 108 newer unreadable tickets are encountered before 12 older healthy
+		// closures under the store's newest-first ordering.
+		failedAt = base.Add(time.Duration(n) * time.Second)
+		u := fmt.Sprintf("https://github.com/owner/repo/issues/%d", n)
+		ticket, _, err := f.store.CreateTicket(t.Context(), tickets.NewTicket{
+			Source: "github", Origin: "github", Repo: "owner/repo", SourceURL: u,
+			Title: "Synthetic work", Body: "Synthetic request", Agent: "default", CreatedBy: "alice",
+			SourceKey: fmt.Sprintf("github:issue:owner/repo#%d", n),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err = f.store.Apply(t.Context(), ticket.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateFailed}); err != nil {
+			t.Fatal(err)
+		}
+		if n <= 12 {
+			f.github.SetIssueEvidence(n, map[string]any{"number": n, "html_url": u, "state": "closed", "state_reason": "completed", "closed_at": failedAt.Add(time.Minute)})
+		} else {
+			f.github.RemoveIssue(n)
+		}
+	}
+	reads := func() int {
+		count := 0
+		for _, call := range f.github.Calls() {
+			if strings.HasPrefix(call, "api --method GET repos/owner/repo/issues/") {
+				count++
+			}
+		}
+		return count
+	}
+	for poll := 1; poll <= 11; poll++ {
+		before := reads()
+		res, raw := f.call(t, http.MethodGet, "/api/v1/tickets?repo=owner%2Frepo&reconcile=1&view=board", f.token, nil)
+		if got := reads() - before; got > sourceClosureBatch {
+			t.Fatalf("poll %d used %d issue reads", poll, got)
+		}
+		if poll < 10 {
+			if res.StatusCode != http.StatusServiceUnavailable || strings.Contains(string(raw), `"counts"`) {
+				t.Fatalf("poll %d expected pending: %d", poll, res.StatusCode)
+			}
+		} else {
+			var page tickets.TicketPage
+			if res.StatusCode != http.StatusOK || json.Unmarshal(raw, &page) != nil || page.Counts.SourceClosed != 12 || page.Counts.Failed != 108 {
+				t.Fatalf("poll %d expected 12 closed, 108 active: %d %s", poll, res.StatusCode, raw)
+			}
+		}
+		// Simulate one fully spent five-second lookup window plus the two-
+		// second Jobs poll interval. Early negative retries become due
+		// before all older candidates have first been attempted.
+		now = now.Add(7 * time.Second)
+	}
+	if reads() != 132 {
+		t.Fatalf("expected 120 first attempts and 12 opportunistic retries, got %d", reads())
+	}
+}
+
+func TestSourceClosureObservationRetentionIsBoundedAndIdentityScoped(t *testing.T) {
+	cache := sourceClosureCache{}
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	var protected []tickets.Ticket
+	for n := 0; n < tickets.SourceClosureCandidateLimit+sourceClosureBatch; n++ {
+		id := fmt.Sprintf("a-%03d", n)
+		ticket := tickets.Ticket{ID: id, UpdatedAt: now.Add(time.Duration(n) * time.Second), SourceURL: fmt.Sprintf("https://github.com/owner/a/issues/%d", n+1)}
+		cache.put(id, closureObservation{repo: "owner/a", ticketUpdated: ticket.UpdatedAt, sourceURL: ticket.SourceURL, generation: 4, expires: now})
+		if n >= sourceClosureBatch {
+			protected = append(protected, ticket)
+		}
+	}
+	cache.put("other-repo", closureObservation{repo: "owner/b", generation: 4, expires: now})
+	cache.put("old-generation", closureObservation{repo: "owner/a", generation: 3, expires: now})
+	cache.prune(protected, 4)
+	if len(cache.byID) != tickets.SourceClosureCandidateLimit+1 {
+		t.Fatalf("cache retained %d entries", len(cache.byID))
+	}
+	for _, ticket := range protected {
+		if _, matches := cache.observation(ticket, 4); !matches {
+			t.Fatalf("evicted settled candidate %s", ticket.ID)
+		}
+		if _, fresh := cache.lookup(ticket, now.Add(time.Minute), 4); fresh {
+			t.Fatalf("accepted expired observation %s as fresh", ticket.ID)
+		}
+	}
+	ticket := protected[0]
+	if _, matches := cache.observation(ticket, 5); matches {
+		t.Fatal("reused a previous generation")
+	}
+	ticket.UpdatedAt = ticket.UpdatedAt.Add(time.Second)
+	if _, matches := cache.observation(ticket, 4); matches {
+		t.Fatal("reused a previous attempt")
+	}
+	if _, ok := cache.byID["other-repo"]; !ok {
+		t.Fatal("evicted another repository's settled progress")
 	}
 }

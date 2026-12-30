@@ -151,6 +151,7 @@ case "$method $endpoint" in
   if [ -f "$dir/commit-$sha" ]; then cat "$dir/commit-$sha"; else echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi;;
 "GET repos/"*"/issues/"*)
   number=${endpoint##*/}
+  while [ -f "$dir/block-issue-$number" ]; do sleep 0.01; done
   if [ "$(cat "$dir/issue-$number" 2>/dev/null)" = missing ]; then echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi
   show "$dir/issue-$number" '{"title":"An issue","body":"The issue text"}';;
 "GET repos/"*) show "$dir/repository" '{"default_branch":"main","permissions":{"admin":false}}';;
@@ -247,6 +248,22 @@ func (g *GitHub) SetIssue(number int, title, body string) {
 func (g *GitHub) SetIssueEvidence(number int, body map[string]any) {
 	g.t.Helper()
 	g.write("issue-"+strconv.Itoa(number), body)
+}
+
+// BlockIssues pauses selected issue reads until released, allowing tests to
+// observe an in-progress batch instead of depending on GitHub timing.
+func (g *GitHub) BlockIssues(numbers ...int) func() {
+	g.t.Helper()
+	for _, number := range numbers {
+		g.writeText("block-issue-"+strconv.Itoa(number), "")
+	}
+	return func() {
+		for _, number := range numbers {
+			if err := os.Remove(filepath.Join(g.dir, "block-issue-"+strconv.Itoa(number))); err != nil && !os.IsNotExist(err) {
+				g.t.Error(err)
+			}
+		}
+	}
 }
 
 // SetIssuePR makes an issue number belong to a PR.

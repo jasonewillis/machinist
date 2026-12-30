@@ -1094,3 +1094,47 @@ test("Closed source history stays visible while active Failed and Review counts 
   assert.match(document.querySelector("table.jobs").textContent, /Closed source/);
   assert.match(document.querySelector("table.jobs").textContent, /Delivery not verified/);
 });
+
+test("Pending reconciliation preserves the last verified board and hides its actions until settled", { timeout: 30000 }, async context => {
+  const { cleanup } = setupDOM("board");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  context.after(async () => {
+    await act(async () => root.unmount());
+    await server.close();
+    cleanup();
+  });
+  const { JobsPage } = await server.ssrLoadModule("/src/jobs-page.jsx");
+  const tickets = [makeTicket(1, { state: "failed" }), makeTicket(2, { state: "done" })];
+  let phase = "settled";
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push(options.method || "GET");
+    if (phase === "pending") return { status: 503, ok: false, json: async () => ({ error: "source closure refresh pending; retry shortly" }) };
+    return { status: 200, ok: true, json: async () => ({ tickets, total: 2, counts: { failed: 1, done: 1 } }) };
+  };
+  await act(async () => root.render(React.createElement(JobsPage, { role: "admin" })));
+  await eventually(() => assert.ok(document.querySelector(".board-card-actions")));
+  const select = document.querySelector('.board-card[data-state="done"] input[type=checkbox]');
+  await act(async () => select.click());
+  const named = text => [...document.querySelectorAll("button")].find(button => button.textContent.trim() === text);
+  await act(async () => named("Run again").click());
+  assert.ok(named("Confirm"));
+  phase = "pending";
+  await eventually(() => {
+    assert.match(document.body.textContent, /Showing last verified Jobs counts/);
+    assert.equal(document.querySelector(".board-card-actions"), null);
+    assert.equal(document.querySelector(".board-card-select"), null);
+    assert.equal(named("Confirm"), undefined);
+    assert.equal(document.querySelector("#board-failed .board-count").textContent, "1");
+  }, 160);
+  phase = "settled";
+  await eventually(() => {
+    assert.ok(document.querySelector(".board-card-actions"));
+    assert.ok(document.querySelector(".board-card-select"));
+    assert.equal(named("Confirm"), undefined, "old confirmation must not revive");
+    assert.doesNotMatch(document.body.textContent, /Showing last verified Jobs counts/);
+  }, 160);
+  assert.ok(calls.every(method => method === "GET"));
+});

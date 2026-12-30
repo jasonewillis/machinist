@@ -100,6 +100,11 @@ func (s *Server) listTickets(w http.ResponseWriter, r *http.Request, _ string) {
 
 	if query.Get("reconcile") == "1" {
 		closures, err := s.observedSourceClosures(r.Context(), filter)
+		if errors.Is(err, errSourceClosureRefreshPending) {
+			w.Header().Set("Retry-After", "1")
+			writeError(w, http.StatusServiceUnavailable, err)
+			return
+		}
 		if err != nil {
 			writeTicketError(w, err)
 			return
