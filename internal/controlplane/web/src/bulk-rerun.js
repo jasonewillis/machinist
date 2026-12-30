@@ -13,7 +13,7 @@ export function restartBlockedByLinkedPR(ticket) {
 // Active, failed, linked, and gate-held jobs cannot be started again from the list.
 export function canSelectJob(ticket, running = false) {
   const state = jobState(ticket, running);
-  return !["running", "queued", "waiting", "failed"].includes(state) && !restartBlockedByGate(ticket) && !restartBlockedByLinkedPR(ticket);
+  return !["running", "queued", "waiting", "failed", "source_closed"].includes(state) && !restartBlockedByGate(ticket) && !restartBlockedByLinkedPR(ticket);
 }
 
 // Bulk starts nonfailed jobs only, after rechecking current state.

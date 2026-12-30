@@ -1272,3 +1272,24 @@ test("JobView displays Base branch only when base_branch is set", { timeout: 300
   const withBase = page({ ticket: { ...ticket, state: "done", base_branch: "release/1.2" }, runs: [] });
   assert.match(withBase, /<dt>Base branch<\/dt><dd><code>release\/1\.2<\/code><\/dd>/);
 });
+
+test("Closed source details retain the original failure and suppress rerun controls", { timeout: 30000 }, async context => {
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
+  context.after(() => server.close());
+  const { JobView } = await server.ssrLoadModule("/src/job-page.jsx");
+  const detail = {
+    ticket: { ...ticket, state: "failed", source: "github", source_url: "https://github.com/owner/repo/issues/1",
+      source_closure_reason: "completed", source_closed_at: now },
+    entries: [{ id: 1, kind: "message", author: "machinist", body: "Original publish failure." }],
+    runs: [{ id: "run_1", status: "failed", started_at: now, ended_at: now }],
+  };
+  const html = renderToStaticMarkup(React.createElement(JobView, { detail }));
+  assert.match(html, /Closed source/);
+  assert.match(html, /Attempt failed; source closed as completed. Delivery not verified./);
+  assert.match(html, /Why it failed/);
+  assert.match(html, /Original publish failure/);
+  assert.match(html, /Attempt 1/);
+  assert.doesNotMatch(html, />Run again<\/button>/);
+  assert.doesNotMatch(html, /Recovery plan/);
+  assert.doesNotMatch(html, /Retry as new job/);
+});

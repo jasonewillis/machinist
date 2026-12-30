@@ -9,6 +9,7 @@ export const stateLabels = {
   needs_you: "Needs you",
   done: "Done",
   failed: "Failed",
+  source_closed: "Closed source",
   cancelled: "Cancelled",
 };
 
@@ -40,6 +41,8 @@ export function isWaitingForCI(ticket) {
 // approval gate. A pr_ready job waiting on CI checks to auto-merge shows as
 // waiting_for_ci; one waiting on a person shows as needs_you rather than green done.
 export function jobState(ticket, running = false) {
+  if (ticket?.state === "failed" && ["completed", "not_planned"].includes(ticket.source_closure_reason)
+      && ticket.source_closed_at && Number.isFinite(Date.parse(ticket.source_closed_at))) return "source_closed";
   switch (ticket?.state) {
     case "working": return running ? "running" : "queued";
     case "waiting": return "waiting";
@@ -51,7 +54,7 @@ export function jobState(ticket, running = false) {
 }
 
 export function isFinished(state) {
-  return ["needs_you", "done", "failed", "cancelled"].includes(state);
+  return ["needs_you", "done", "failed", "source_closed", "cancelled"].includes(state);
 }
 
 const prStateLabels = { open: "Open", merged: "Merged", closed: "Closed" };
@@ -87,8 +90,20 @@ function reviewPRLink(ticket) {
   return prLink(ticket);
 }
 
+// Source closure is a tracker disposition, not a successful attempt or merge.
+export function sourceClosureDetail(ticket) {
+  return ticket?.source_closure_reason === "completed"
+    ? "Attempt failed; source closed as completed. Delivery not verified."
+    : "Attempt failed; source closed as not planned.";
+}
+
 export function jobNextAction(ticket, running = false) {
   const state = jobState(ticket, running);
+  if (state === "source_closed") return {
+    label: "View closed source",
+    url: sourceLink(ticket),
+    detail: sourceClosureDetail(ticket),
+  };
   if (state === "failed") {
     const observed = typeof ticket.pr_state === "string" ? ticket.pr_state.toUpperCase() : "";
     const plan = classifyJob({ pr: { state: observed, number: ticket.pr_number } });
@@ -152,7 +167,7 @@ export const jobSortColumns = {
   },
 };
 
-const statusOrder = ["failed", "needs_you", "waiting", "waiting_for_ci", "running", "queued", "done", "cancelled"];
+const statusOrder = ["failed", "needs_you", "waiting", "waiting_for_ci", "running", "queued", "done", "source_closed", "cancelled"];
 
 export function sortJobs(tickets = [], column = "", direction = "asc") {
   return sortJobsByColumns(tickets, [{ column, direction }]);
@@ -213,6 +228,7 @@ export const boardColumns = [
   { key: "needs_you", label: "Review" },
   { key: "failed", label: "Failed" },
   { key: "done", label: "Done" },
+  { key: "source_closed", label: "Closed source" },
 ];
 
 export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDoneLimit } = {}) {
@@ -223,7 +239,7 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
       ? "running"
       : state === "waiting" || state === "needs_you"
         ? "needs_you"
-        : state === "queued" || state === "running" || state === "failed"
+        : state === "queued" || state === "running" || state === "failed" || state === "source_closed"
           ? state
           : "done";
     columns[bucket].push({ ticket, state });
@@ -234,6 +250,7 @@ export function boardOf(tickets = [], running = new Set(), { doneLimit = boardDo
   columns.needs_you.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
   columns.failed.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
   columns.done.sort((a, b) => at(b, "updated_at") - at(a, "updated_at"));
+  columns.source_closed.sort((a, b) => at(b, "source_closed_at") - at(a, "source_closed_at"));
   const doneTotal = columns.done.length;
   if (doneLimit > 0 && columns.done.length > doneLimit) {
     columns.done = columns.done.slice(0, doneLimit);
@@ -344,6 +361,7 @@ export const quickFilters = [
   { key: "running", label: "Running" },
   { key: "done", label: "Done" },
   { key: "failed", label: "Failed" },
+  { key: "source_closed", label: "Closed source" },
   { key: "needs_person", label: "Needs a person" },
   { key: "cancelled", label: "Cancelled" },
 ];
@@ -352,13 +370,14 @@ const quickFilterStates = {
   running: "running",
   done: "done,pr_ready",
   failed: "failed",
+  source_closed: "source_closed",
   needs_person: "pr_ready,waiting",
   cancelled: "cancelled",
 };
 
 // ticketsPath builds the /api/v1/tickets query for either the capped Board
 // view or a paginated List page.
-export function ticketsPath({ view = "board", source = "", repos = [], quick = "", page = 0, pageSize = listPageSize, doneLimit = boardDoneLimit } = {}) {
+export function ticketsPath({ view = "board", source = "", repos = [], quick = "", page = 0, pageSize = listPageSize, doneLimit = boardDoneLimit, reconcile = false } = {}) {
   const params = new URLSearchParams();
   if (source) params.set("source", source);
   for (const repo of repos) if (repo) params.append("repo", repo);
@@ -371,6 +390,7 @@ export function ticketsPath({ view = "board", source = "", repos = [], quick = "
     params.set("limit", String(pageSize));
     params.set("offset", String(Math.max(0, page) * pageSize));
   }
+  if (reconcile) params.set("reconcile", "1");
   return `/api/v1/tickets?${params.toString()}`;
 }
 
