@@ -15,7 +15,7 @@ const (
 
 var dispositionSHA = regexp.MustCompile("^[0-9a-f]{40}$")
 
-// LegacyDispositionReceipt is used by the nonpersistent preview. ONLY a trusted
+// LegacyDispositionReceipt is used by the preview and durable receipt. ONLY a trusted
 // control-plane admin receipt reader may supply it; its fields are not proof of
 // actor authentication. Do not deserialize arbitrary requests into this helper.
 type LegacyDispositionReceipt struct {
@@ -48,7 +48,7 @@ type LegacyDispositionEvidence struct {
 }
 
 // EvaluateLegacyDisposition returns only a historical display classification.
-// It is wired only to the nonpersistent admin preview, not the ordinary board.
+// It supports the admin preview and the verified durable board projection.
 // Runs must be the full
 // current store inventory, oldest first; no run time is used as failure time.
 func EvaluateLegacyDisposition(t Ticket, runs []Run, r LegacyDispositionReceipt, e LegacyDispositionEvidence, now time.Time) string {

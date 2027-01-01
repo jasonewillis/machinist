@@ -157,7 +157,7 @@ The create operation also captures two immutable GitHub closure event IDs
 REST closure, and fingerprints the complete same-repository job-branch PR
 inventory. Timeline reads are bounded to at most three 100-event pages per
 identity; an incomplete, malformed, unordered, contradictory or unresolved
-response refuses. A reclose in the same timestamp second has a different
+response refuses. Relevant events must alternate starting with closed; the reader accepts only explicitly supported unrelated event types and holds unknown types rather than presuming they are harmless. A reclose in the same timestamp second has a different
 event ID; it cannot restore the old receipt. New branch PR inventory likewise
 invalidates even if the added PR is already closed. Current open PRs, gate
 holds, new run/generation, wrong target/hash and unknown evidence refuse.
@@ -174,7 +174,7 @@ receipt for the exact current legacy run bars fallback to the old timestamp
 heuristic; actual new attempts are handled under existing rules. Unknown or
 transient GitHub evidence is active Failed, without deleting the receipt.
 A transient failure may recover only with the identical receipt, source/old
-closure IDs and branch inventory. Ticket deletion retains existing deletion
+closure IDs and branch inventory. Preview refuses if a receipt already exists for the exact attempt (including revoked); the admin audit history gives the receipt and a new explicit attestation after revocation is a separate create action, not a hypothetical override. Ticket deletion retains existing deletion
 semantics, including receipt rows; no automatic deletion is introduced.
 
 Ordinary opt-in Jobs reconciliation reuses the existing bounded five-minute

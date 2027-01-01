@@ -39,7 +39,26 @@ func (c *Client) ReadClosureEvent(ctx context.Context, repo string, number int, 
 				return 0, fmt.Errorf("contradictory merged event")
 			}
 			if event.Event != "closed" && event.Event != "reopened" {
-				continue
+				// Unrelated known timeline events need not carry closure IDs
+				// or timestamps (e.g. committed/cross-referenced). Unknown
+				// types or missing event fields are not assumed harmless.
+				switch event.Event {
+				case "assigned", "unassigned", "commented", "comment_deleted", "committed", "cross-referenced",
+					"labeled", "unlabeled", "referenced", "reviewed", "review_requested", "review_request_removed", "review_dismissed",
+					"renamed", "milestoned", "demilestoned", "locked", "unlocked", "mentioned", "subscribed", "unsubscribed",
+					"pinned", "unpinned", "connected", "disconnected", "head_ref_deleted", "head_ref_restored", "head_ref_force_pushed",
+					"base_ref_changed", "base_ref_force_pushed", "ready_for_review", "convert_to_draft",
+					"added_to_project", "removed_from_project", "moved_columns_in_project", "converted_note_to_issue":
+					continue
+				default:
+					return 0, fmt.Errorf("unknown closure timeline event")
+				}
+			}
+			// The complete issue/PR timeline starts open; relevant transitions
+			// must alternate even when their timestamps share a second.
+			if (event.Event == "closed" && lastKind == "closed") ||
+				(event.Event == "reopened" && lastKind != "closed") {
+				return 0, fmt.Errorf("contradictory closure transitions")
 			}
 			if event.ID < 1 || event.CreatedAt.IsZero() || seen[event.ID] || event.CreatedAt.Before(lastAt) {
 				return 0, fmt.Errorf("invalid closure event timeline")

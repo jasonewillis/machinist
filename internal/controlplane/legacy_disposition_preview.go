@@ -89,6 +89,17 @@ func (s *Server) legacyDispositionRequest(w http.ResponseWriter, req *http.Reque
 		writeTicketError(w, err)
 		return
 	}
+	if !persist {
+		receipts, err := s.store.LegacyDispositionStatuses(ctx, []string{t.ID})
+		if err != nil {
+			writeTicketError(w, err)
+			return
+		}
+		if receipts[t.ID].ID != "" {
+			writeError(w, http.StatusConflict, errors.New("a receipt already exists for this attempt; inspect receipt history or explicitly reattest after revocation"))
+			return
+		}
+	}
 	issue, valid := closureIssue(t)
 	repo := s.configuredEvidenceRepo(t.Repo)
 	if !valid || repo == "" || s.client == nil || actor == "" || input.OldPR < 1 ||

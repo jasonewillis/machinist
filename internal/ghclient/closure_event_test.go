@@ -23,12 +23,17 @@ func TestReadClosureEventBindsLatestTransitionEvenSameSecond(t *testing.T) {
 		t.Fatalf("reclosed id %d %v", id, err)
 	}
 	for name, events := range map[string][]map[string]any{
-		"open":         {event(1, "closed", at), event(2, "reopened", at)},
-		"duplicate":    {event(1, "closed", at), event(1, "closed", at)},
-		"merged":       {event(1, "merged", at), event(2, "closed", at)},
-		"wrong time":   {event(1, "closed", at.Add(time.Minute))},
-		"out of order": {event(1, "reopened", at.Add(time.Minute)), event(2, "closed", at)},
-		"missing id":   {event(0, "closed", at)},
+		"open":            {event(1, "closed", at), event(2, "reopened", at)},
+		"duplicate":       {event(1, "closed", at), event(1, "closed", at)},
+		"merged":          {event(1, "merged", at), event(2, "closed", at)},
+		"wrong time":      {event(1, "closed", at.Add(time.Minute))},
+		"out of order":    {event(1, "reopened", at.Add(time.Minute)), event(2, "closed", at)},
+		"missing id":      {event(0, "closed", at)},
+		"missing event":   {{}, event(2, "closed", at)},
+		"unknown event":   {event(1, "unexpected_transition", at), event(2, "closed", at)},
+		"double closed":   {event(1, "closed", at), event(2, "closed", at)},
+		"first reopened":  {event(1, "reopened", at), event(2, "closed", at)},
+		"double reopened": {event(1, "closed", at), event(2, "reopened", at), event(3, "reopened", at), event(4, "closed", at)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			gh.SetTimelinePage(7, 1, events)

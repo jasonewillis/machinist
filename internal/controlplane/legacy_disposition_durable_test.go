@@ -53,6 +53,11 @@ func TestDurableLegacyDispositionBoardListDetailRevokeReopenRetry(t *testing.T) 
 		if res.StatusCode != http.StatusForbidden {
 			t.Fatalf("unauthorized revoke %d", res.StatusCode)
 		}
+		res, _ = f.call(t, http.MethodGet, endpoint(examples[0]), token, nil)
+		if res.StatusCode != http.StatusForbidden || len(f.github.Calls()) != before {
+			t.Fatalf("unauthorized history %d", res.StatusCode)
+		}
+
 	}
 	create := func(x legacyExample) string {
 		res, raw := f.call(t, http.MethodPost, endpoint(x), f.token, input(x))
@@ -123,6 +128,16 @@ func TestDurableLegacyDispositionBoardListDetailRevokeReopenRetry(t *testing.T) 
 		t.Fatal(err)
 	}
 	a, b := create(first), create(second)
+	adminAuth, err := f.store.Authenticate(t.Context(), f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Preview does not pretend to override a persisted/revoked receipt.
+	res, _ = f.call(t, http.MethodPost, "/api/v1/tickets/"+first.ticket.ID+"/disposition-preview", f.token, input(first))
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("persisted preview %d", res.StatusCode)
+	}
+
 	res, _ = f.call(t, http.MethodPost, endpoint(first), f.token, input(first))
 	if res.StatusCode != http.StatusConflict {
 		t.Fatalf("duplicate receipt %d", res.StatusCode)
@@ -142,6 +157,10 @@ func TestDurableLegacyDispositionBoardListDetailRevokeReopenRetry(t *testing.T) 
 	}
 	// Revocation immediately defeats a still-fresh positive cache in detail and board.
 	revoke(first, a)
+	res, _ = f.call(t, http.MethodPost, "/api/v1/tickets/"+first.ticket.ID+"/disposition-preview", f.token, input(first))
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("revoked preview %d", res.StatusCode)
+	}
 	detail(first, "")
 	board(1, 1)
 	// Reopen source and reclose in the SAME second: changed event identity
@@ -189,10 +208,10 @@ func TestDurableLegacyDispositionBoardListDetailRevokeReopenRetry(t *testing.T) 
 	}
 	foundRevoked, foundActive := false, false
 	for _, row := range history {
-		if row.ID == b && row.RevokedAt != nil && row.RevokedBy != "" && row.RevokeReason != "" {
+		if row.ID == b && row.Receipt.ActorID == adminAuth.ID && row.RevokedAt != nil && row.RevokedBy == adminAuth.ID && row.RevokeReason != "" {
 			foundRevoked = true
 		}
-		if row.ID == c && row.RevokedAt == nil {
+		if row.ID == c && row.Receipt.ActorID == adminAuth.ID && row.RevokedAt == nil {
 			foundActive = true
 		}
 	}
