@@ -435,6 +435,7 @@ var postgresMigrations = []postgresMigration{
 			`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS failure_generation BIGINT NOT NULL DEFAULT 0`,
 		},
 	},
+	{version: 16, statements: []string{legacyDispositionTable, legacyDispositionActive, legacyDispositionLookup}},
 }
 
 func postgresMaxOpenConns() (int, error) {

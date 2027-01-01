@@ -2,8 +2,10 @@ package ghclient
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -60,7 +62,8 @@ func (c *Client) ReadIssueClosure(ctx context.Context, repository string, number
 // state. Refuse truncated, malformed, or mismatching evidence. A new or
 // reopened PR remains actionable even if the source issue has closed.
 func (c *Client) ConfirmNoOpenPR(ctx context.Context, repository, branch string, linkedNumber int) (bool, error) {
-	return c.confirmNoOpenPR(ctx, repository, branch, linkedNumber, false)
+	ok, _, err := c.confirmNoOpenPR(ctx, repository, branch, linkedNumber, false)
+	return ok, err
 }
 
 // ConfirmClosedPRAndNoOpen additionally requires the linked PR itself to be
@@ -69,18 +72,36 @@ func (c *Client) ConfirmClosedPRAndNoOpen(ctx context.Context, repository, branc
 	if linkedNumber < 1 {
 		return false, fmt.Errorf("invalid linked PR identity")
 	}
-	return c.confirmNoOpenPR(ctx, repository, branch, linkedNumber, true)
+	ok, _, err := c.confirmNoOpenPR(ctx, repository, branch, linkedNumber, true)
+	return ok, err
 }
 
-func (c *Client) confirmNoOpenPR(ctx context.Context, repository, branch string, linkedNumber int, requireClosed bool) (bool, error) {
+// ClosedBranchFingerprint verifies the same strict inventory and also binds
+// its same-repository PR numbers/states. A newly added closed branch PR
+// invalidates an earlier receipt even if there is no longer an open PR.
+func (c *Client) ClosedBranchFingerprint(ctx context.Context, repository, branch string, linkedNumber int) (string, error) {
+	if linkedNumber < 1 {
+		return "", fmt.Errorf("invalid linked PR identity")
+	}
+	ok, digest, err := c.confirmNoOpenPR(ctx, repository, branch, linkedNumber, true)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("closed branch inventory unverified")
+	}
+	return digest, nil
+}
+
+func (c *Client) confirmNoOpenPR(ctx context.Context, repository, branch string, linkedNumber int, requireClosed bool) (bool, string, error) {
 	if err := validRepository(repository); err != nil {
-		return false, err
+		return false, "", err
 	}
 	const operation = "check open PRs on job branch"
 	output, err := c.run(ctx, repository, operation, nil, "pr", "list", "--repo", repository,
 		"--head", branch, "--state", "all", "--limit", "100", "--json", "number,state,isCrossRepository")
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	var refs []struct {
 		Number            int
@@ -88,29 +109,37 @@ func (c *Client) confirmNoOpenPR(ctx context.Context, repository, branch string,
 		IsCrossRepository *bool `json:"isCrossRepository"`
 	}
 	if err := decode(operation, output, &refs); err != nil {
-		return false, err
+		return false, "", err
 	}
 	if refs == nil || len(refs) >= 100 {
-		return false, fmt.Errorf("incomplete PR branch observation")
+		return false, "", fmt.Errorf("incomplete PR branch observation")
 	}
 	linkedFound := linkedNumber == 0
+	var inventory []string
+	seen := map[int]bool{}
 	for _, ref := range refs {
 		if ref.Number <= 0 || ref.IsCrossRepository == nil ||
 			(ref.State != StateOpen && ref.State != StateClosed && ref.State != StateMerged) {
-			return false, fmt.Errorf("invalid PR branch observation")
+			return false, "", fmt.Errorf("invalid PR branch observation")
 		}
 		if *ref.IsCrossRepository {
 			continue
 		}
+		if requireClosed && seen[ref.Number] {
+			return false, "", fmt.Errorf("duplicate branch PR identity")
+		}
+		seen[ref.Number] = true
+		inventory = append(inventory, fmt.Sprintf("%d:%s", ref.Number, ref.State))
 		if ref.State == StateOpen {
-			return false, nil
+			return false, "", nil
 		}
 		if ref.Number == linkedNumber {
 			if requireClosed && ref.State != StateClosed {
-				return false, nil
+				return false, "", nil
 			}
 			linkedFound = true
 		}
 	}
-	return linkedFound, nil
+	sort.Strings(inventory)
+	return linkedFound, fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(inventory, "\n")))), nil
 }

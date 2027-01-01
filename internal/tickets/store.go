@@ -294,19 +294,20 @@ type Ticket struct {
 	SourceURL string `json:"source_url,omitempty"`
 	// SourceClosureReason and SourceClosedAt are read-only tracker observations,
 	// distinct from the persisted attempt State.
-	SourceClosureReason string            `json:"source_closure_reason,omitempty"`
-	SourceClosedAt      *time.Time        `json:"source_closed_at,omitempty"`
-	Repo                string            `json:"repo"`
-	BaseBranch          string            `json:"base_branch,omitempty"`
-	IssueNumber         int               `json:"issue_number,omitempty"`
-	Title               string            `json:"title"`
-	State               string            `json:"state"`
-	Agent               string            `json:"agent"`
-	Harness             string            `json:"harness,omitempty"`
-	Model               string            `json:"model,omitempty"`
-	RunsOn              []string          `json:"runs_on,omitempty"`
-	Vars                map[string]string `json:"vars,omitempty"`
-	PRNumber            int               `json:"pr_number,omitempty"`
+	SourceClosureReason string                       `json:"source_closure_reason,omitempty"`
+	SourceClosedAt      *time.Time                   `json:"source_closed_at,omitempty"`
+	LegacyDisposition   *LegacyDispositionProjection `json:"legacy_disposition,omitempty"`
+	Repo                string                       `json:"repo"`
+	BaseBranch          string                       `json:"base_branch,omitempty"`
+	IssueNumber         int                          `json:"issue_number,omitempty"`
+	Title               string                       `json:"title"`
+	State               string                       `json:"state"`
+	Agent               string                       `json:"agent"`
+	Harness             string                       `json:"harness,omitempty"`
+	Model               string                       `json:"model,omitempty"`
+	RunsOn              []string                     `json:"runs_on,omitempty"`
+	Vars                map[string]string            `json:"vars,omitempty"`
+	PRNumber            int                          `json:"pr_number,omitempty"`
 	// PreviousPRNumber is the highest pull request number that merged or closed
 	// before a rerun or reply cleared it, so later runs on the reused branch do
 	// not re-attach historical pull requests.
@@ -569,6 +570,12 @@ func openSQLite(path string) (*Store, error) {
 	if _, err = db.Exec(schema); err != nil {
 		db.Close()
 		return nil, err
+	}
+	for _, statement := range []string{legacyDispositionTable, legacyDispositionActive, legacyDispositionLookup} {
+		if _, err = db.Exec(statement); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 	if err = addColumns(db, "run_stages", "agents TEXT NOT NULL DEFAULT ''"); err != nil {
 		db.Close()
@@ -1575,9 +1582,14 @@ func (s *Store) ListTicketsPage(ctx context.Context, filter TicketFilter) (Ticke
 		orderBy = "updated_at DESC, id DESC"
 	}
 
-	where, args := ticketWhere(filter)
 	var page TicketPage
 	err := s.inTxReadOnly(ctx, func(tx querier) error {
+		valid, err := validatedSourceClosures(ctx, tx, filter.SourceClosures)
+		if err != nil {
+			return err
+		}
+		filter.SourceClosures = valid
+		where, args := ticketWhere(filter)
 		var total int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tickets WHERE `+where, args...).Scan(&total); err != nil {
 			return err
@@ -1628,9 +1640,14 @@ func (s *Store) ListBoardTickets(ctx context.Context, filter TicketFilter, doneL
 		doneLimit = MaxTicketLimit
 	}
 
-	where, args := ticketWhere(filter)
 	var page TicketPage
 	err := s.inTxReadOnly(ctx, func(tx querier) error {
+		valid, err := validatedSourceClosures(ctx, tx, filter.SourceClosures)
+		if err != nil {
+			return err
+		}
+		filter.SourceClosures = valid
+		where, args := ticketWhere(filter)
 		activeRows, err := tx.QueryContext(ctx, `SELECT `+ticketColumns+` FROM tickets WHERE state IN ('working','waiting','pr_ready','failed') AND (`+where+`) ORDER BY created_at ASC, id ASC`, args...)
 		if err != nil {
 			return err
@@ -1965,6 +1982,7 @@ func (s *Store) DeleteTicket(ctx context.Context, ticketID string) error {
 			`DELETE FROM run_stages WHERE run IN (SELECT id FROM runs WHERE ticket_id=?)`,
 			`DELETE FROM run_patches WHERE run IN (SELECT id FROM runs WHERE ticket_id=?)`,
 			`DELETE FROM run_checkpoints WHERE run IN (SELECT id FROM runs WHERE ticket_id=?)`,
+			`DELETE FROM legacy_dispositions WHERE ticket_id=?`,
 			`DELETE FROM runs WHERE ticket_id=?`,
 			`DELETE FROM ticket_entries WHERE ticket_id=?`,
 			`DELETE FROM tracker_reports WHERE ticket_id=?`,

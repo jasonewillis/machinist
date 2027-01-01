@@ -146,7 +146,7 @@ func TestLegacyFailureChronologyPostgresMigrationDoesNotInfer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, statement := range []string{"ALTER TABLE tickets DROP COLUMN failed_at", "ALTER TABLE tickets DROP COLUMN failure_generation", "DELETE FROM schema_migrations WHERE version=15"} {
+	for _, statement := range []string{"ALTER TABLE tickets DROP COLUMN failed_at", "ALTER TABLE tickets DROP COLUMN failure_generation", "DROP TABLE legacy_dispositions", "DELETE FROM schema_migrations WHERE version>=15"} {
 		if _, err = store.q().ExecContext(ctx, statement); err != nil {
 			t.Fatal(err)
 		}
@@ -159,6 +159,10 @@ func TestLegacyFailureChronologyPostgresMigrationDoesNotInfer(t *testing.T) {
 	got, err := upgraded.Ticket(ctx, ticket.ID)
 	if err != nil || got.State != StateFailed || got.FailedAt != nil || got.FailureGeneration != 0 || !got.UpdatedAt.Equal(ticket.UpdatedAt) {
 		t.Fatalf("migration invented failure chronology: %+v err=%v", got, err)
+	}
+	var count int
+	if err = upgraded.q().QueryRowContext(ctx, "SELECT COUNT(*) FROM legacy_dispositions").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("migration invented receipt: %d %v", count, err)
 	}
 }
 

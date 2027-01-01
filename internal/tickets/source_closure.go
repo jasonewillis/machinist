@@ -13,6 +13,7 @@ type SourceClosure struct {
 	SourceClosureIdentity
 	ClosedAt time.Time
 	Reason   string
+	Legacy   *LegacyDispositionProjection
 }
 
 // SourceClosureIdentity binds a tracker observation to both its job attempt
@@ -95,12 +96,24 @@ func sourceClosureClause(closures map[string]SourceClosure) (string, []any) {
 		part := "(id=? AND updated_at=? AND failure_generation=? AND repo=? AND source_url=? AND COALESCE(issue_number,0)=? AND COALESCE(pr_number,0)=?"
 		args = append(args, id, stamp(i.UpdatedAt), i.FailureGeneration, i.Repo, i.SourceURL, i.IssueNumber, i.PRNumber)
 		if i.FailedAt.IsZero() {
-			part += " AND failed_at IS NULL)"
+			part += " AND failed_at IS NULL"
 		} else {
-			part += " AND failed_at=?)"
+			part += " AND failed_at=?"
 			args = append(args, stamp(i.FailedAt))
 		}
-		parts = append(parts, part)
+		// An explicit receipt is tied to the exact current latest run and
+		// cannot be retained in a projection after revocation or a hold.
+		if legacy := closures[id].Legacy; legacy != nil {
+			part += " AND EXISTS (SELECT 1 FROM legacy_dispositions d WHERE d.ticket_id=tickets.id AND d.id=? AND d.revoked_at IS NULL AND d.failure_generation=tickets.failure_generation AND d.run_id=(SELECT id FROM runs WHERE ticket_id=tickets.id ORDER BY seq DESC,id DESC LIMIT 1) AND d.run_id=?)"
+			part += " AND NOT EXISTS (SELECT 1 FROM runs WHERE ticket_id=tickets.id AND (ended_at IS NULL OR status NOT IN ('succeeded','failed','cancelled','timed_out','interrupted')))"
+			part += " AND COALESCE(shipping,'')='' AND COALESCE(merge_gate_decision,'') IN ('','approve') AND ((COALESCE(gate_step,'')='' AND COALESCE(gate_message,'')='' AND COALESCE(gate_details,'')='' AND gate_waiting_since IS NULL AND gate_timeout_at IS NULL AND COALESCE(gate_decided_by,'')='' AND gate_decided_at IS NULL AND COALESCE(gate_decision,'')='' AND COALESCE(gate_reason,'')='') OR (gate_decision='approved' AND gate_decided_at IS NOT NULL))"
+			args = append(args, legacy.ReceiptID, legacy.RunID)
+		} else if i.FailureGeneration == 0 {
+			// Revoked/invalid receipts must not silently fall back to old
+			// chronology for that same immutable attempt.
+			part += " AND NOT EXISTS (SELECT 1 FROM legacy_dispositions d WHERE d.ticket_id=tickets.id AND d.failure_generation=tickets.failure_generation AND d.run_id=(SELECT id FROM runs WHERE ticket_id=tickets.id ORDER BY seq DESC,id DESC LIMIT 1))"
+		}
+		parts = append(parts, part+")")
 	}
 	if len(parts) == 0 {
 		return "1=0", nil
@@ -117,6 +130,45 @@ func applySourceClosures(found []Ticket, closures map[string]SourceClosure) {
 			ticket.Source == "github" && ticket.Origin == "github" && ticket.State == StateFailed && (ticket.PRNumber == 0 || ticket.PRState == PRClosed) {
 			ticket.SourceClosureReason = closure.Reason
 			ticket.SourceClosedAt = &closure.ClosedAt
+			ticket.LegacyDisposition = closure.Legacy
 		}
 	}
+}
+
+// Validate the projection against the same read snapshot used for counts and
+// rows. A receipt revoked after the GitHub read cannot enrich a stale row.
+func validatedSourceClosures(ctx context.Context, q querier, closures map[string]SourceClosure) (map[string]SourceClosure, error) {
+	if len(closures) == 0 {
+		return closures, nil
+	}
+	clause, args := sourceClosureClause(closures)
+	rows, err := q.QueryContext(ctx, `SELECT id FROM tickets WHERE `+clause, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[string]SourceClosure)
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		result[id] = closures[id]
+	}
+	return result, rows.Err()
+}
+
+// ProjectSourceClosure applies exactly the same receipt/run CAS for detail.
+func (s *Store) ProjectSourceClosure(ctx context.Context, t Ticket, closure SourceClosure) (Ticket, error) {
+	err := s.inTxReadOnly(ctx, func(q querier) error {
+		valid, err := validatedSourceClosures(ctx, q, map[string]SourceClosure{t.ID: closure})
+		if err != nil {
+			return err
+		}
+		rows := []Ticket{t}
+		applySourceClosures(rows, valid)
+		t = rows[0]
+		return nil
+	})
+	return t, err
 }

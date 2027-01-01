@@ -189,9 +189,13 @@ func (s *Server) getTicket(w http.ResponseWriter, r *http.Request, _ string) {
 		writeTicketError(w, err)
 		return
 	}
-	if closure, ok := s.observedSourceClosure(ticket); ok {
-		ticket.SourceClosureReason = closure.Reason
-		ticket.SourceClosedAt = &closure.ClosedAt
+	if closure, ok := s.observedSourceClosure(r.Context(), ticket); ok {
+		projected, err := s.store.ProjectSourceClosure(r.Context(), ticket, closure)
+		if err != nil {
+			writeTicketError(w, err)
+			return
+		}
+		ticket = projected
 	}
 	detail := map[string]any{"recovery": recovery, "ticket": ticket, "entries": entries, "runs": runs, "figures": figures, "steps": presetStepsFrom(loaded, ticket.Agent, ticket.Harness, ticket.Model)}
 	if ticket.ParentTicketID != "" {

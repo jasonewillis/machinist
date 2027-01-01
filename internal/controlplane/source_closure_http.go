@@ -28,6 +28,8 @@ type closureObservation struct {
 	generation uint64
 	expires    time.Time
 	closed     ghclient.IssueClosure
+	receiptKey string
+	legacy     *tickets.LegacyDispositionProjection
 }
 
 type sourceClosureCache struct {
@@ -152,6 +154,14 @@ func (s *Server) observedSourceClosures(ctx context.Context, filter tickets.Tick
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]string, 0, len(candidates))
+	for _, ticket := range candidates {
+		ids = append(ids, ticket.ID)
+	}
+	receipts, err := s.store.LegacyDispositionStatuses(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	generation := s.githubCache.generation()
 	if s.client != nil {
 		releaseRefresh, err := s.sourceClosures.acquireRefresh(ctx)
@@ -172,6 +182,7 @@ func (s *Server) observedSourceClosures(ctx context.Context, filter tickets.Tick
 					continue
 				}
 				entry, matches := s.sourceClosures.observation(ticket, generation)
+				matches = matches && entry.receiptKey == receipts[ticket.ID].Key()
 				if matches && now.Before(entry.expires) {
 					continue
 				}
@@ -192,8 +203,23 @@ func (s *Server) observedSourceClosures(ctx context.Context, filter tickets.Tick
 					lookupCtx, cancel := context.WithTimeout(ctx, jobEvidenceLookupTimeout)
 					defer cancel()
 					start := s.currentTime()
-					entry := closureObservation{repo: strings.ToLower(repo), identity: ticket.SourceClosureIdentity(), generation: generation, expires: start.Add(sourceClosureFailureTTL)}
-					if release, err := s.acquireGitHubSlot(lookupCtx); err == nil {
+					receipt := receipts[ticket.ID]
+					entry := closureObservation{repo: strings.ToLower(repo), identity: ticket.SourceClosureIdentity(), generation: generation, expires: start.Add(sourceClosureFailureTTL), receiptKey: receipt.Key()}
+					if receipt.ID != "" {
+						// No fallback chronology for the same attempt once a
+						// receipt exists, including revoked/unknown evidence.
+						if receipt.RevokedAt == nil {
+							runs, err := s.store.Runs(lookupCtx, ticket.ID)
+							if err == nil {
+								evidence, err := s.readLegacyPreviewEvidence(lookupCtx, repo, ticket, receipt.Receipt, true)
+								if err == nil && tickets.EvaluateLegacyDisposition(ticket, runs, receipt.Receipt, evidence, s.currentTime()) == receipt.Receipt.Kind {
+									entry.closed = ghclient.IssueClosure{Reason: "completed", ClosedAt: evidence.SourceClosedAt}
+									entry.legacy = receipt.Projection()
+									entry.expires = start.Add(sourceClosureTTL)
+								}
+							}
+						}
+					} else if release, err := s.acquireGitHubSlot(lookupCtx); err == nil {
 						defer release()
 						if closure, err := s.client.ReadIssueClosure(lookupCtx, repo, n); err == nil {
 							// Re-read all PRs on the exact job branch before a closed
@@ -227,6 +253,7 @@ func (s *Server) observedSourceClosures(ctx context.Context, filter tickets.Tick
 			continue
 		}
 		entry, matches := s.sourceClosures.observation(ticket, generation)
+		matches = matches && entry.receiptKey == receipts[ticket.ID].Key()
 		fresh := matches && now.Before(entry.expires)
 		// An expired negative can only keep the attempt active, never hide
 		// it. Unread or expired positive observations remain pending until
@@ -244,16 +271,26 @@ func (s *Server) observedSourceClosures(ctx context.Context, filter tickets.Tick
 	return result, nil
 }
 
-func (s *Server) observedSourceClosure(ticket tickets.Ticket) (tickets.SourceClosure, bool) {
+func (s *Server) observedSourceClosure(ctx context.Context, ticket tickets.Ticket) (tickets.SourceClosure, bool) {
 	if _, ok := closureIssue(ticket); !ok || s.configuredEvidenceRepo(ticket.Repo) == "" {
 		return tickets.SourceClosure{}, false
 	}
 	now := s.currentTime()
 	entry, fresh := s.sourceClosures.lookup(ticket, now, s.githubCache.generation())
+	receipts, err := s.store.LegacyDispositionStatuses(ctx, []string{ticket.ID})
+	if err != nil || entry.receiptKey != receipts[ticket.ID].Key() {
+		return tickets.SourceClosure{}, false
+	}
 	return sourceClosureFromObservation(ticket, entry, fresh, now)
 }
 
 func sourceClosureFromObservation(ticket tickets.Ticket, entry closureObservation, fresh bool, now time.Time) (tickets.SourceClosure, bool) {
+	if entry.receiptKey != "" {
+		if !fresh || !entry.identity.Matches(ticket) || entry.legacy == nil || entry.closed.Reason != "completed" || entry.closed.ClosedAt.IsZero() || entry.closed.ClosedAt.After(now) {
+			return tickets.SourceClosure{}, false
+		}
+		return tickets.SourceClosure{SourceClosureIdentity: entry.identity, ClosedAt: entry.closed.ClosedAt, Reason: entry.closed.Reason, Legacy: entry.legacy}, true
+	}
 	cutoff := entry.identity.FailureCutoff()
 	if !fresh || !entry.identity.Matches(ticket) || cutoff.IsZero() || entry.closed.Reason == "" || entry.closed.ClosedAt.Before(cutoff) || entry.closed.ClosedAt.After(now) {
 		return tickets.SourceClosure{}, false
