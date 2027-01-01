@@ -21,6 +21,13 @@ func legacyFixture() (Ticket, []Run, LegacyDispositionReceipt, LegacyDisposition
 func TestLegacyDispositionRequiresExactReceiptAndEvidence(t *testing.T) {
 	type mutate func(*Ticket, *[]Run, *LegacyDispositionReceipt, *LegacyDispositionEvidence, time.Time)
 	cases := map[string]mutate{
+		"replacement has no old PR": func(ticket *Ticket, _ *[]Run, r *LegacyDispositionReceipt, e *LegacyDispositionEvidence, _ time.Time) {
+			ticket.PRNumber = 0
+			ticket.PRState = ""
+			r.OldPR = 0
+			e.OldPRState = ""
+			e.Identity = ticket.SourceClosureIdentity()
+		},
 		"no receipt": func(_ *Ticket, _ *[]Run, r *LegacyDispositionReceipt, _ *LegacyDispositionEvidence, _ time.Time) {
 			*r = LegacyDispositionReceipt{}
 		},
@@ -157,6 +164,15 @@ func TestLegacyDispositionRetiredNonWorkIntake(t *testing.T) {
 	if got := EvaluateLegacyDisposition(ticket, runs, r, e, now); got != DispositionRetired {
 		t.Fatalf("got %q", got)
 	}
+	ticket.PRNumber = 0
+	ticket.PRState = ""
+	r.OldPR = 0
+	e.OldPRState = ""
+	e.Identity = ticket.SourceClosureIdentity()
+	if got := EvaluateLegacyDisposition(ticket, runs, r, e, now); got != DispositionRetired {
+		t.Fatalf("no-PR non-work retirement %q", got)
+	}
+
 	e.NoOpenBranchPR = false
 	if got := EvaluateLegacyDisposition(ticket, runs, r, e, now); got != "" {
 		t.Fatalf("unsafe %q", got)

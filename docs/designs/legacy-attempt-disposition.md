@@ -27,8 +27,8 @@ and base branch. The receipt's relationship assertion is from the operator,
 not a claim that GitHub links the issue to the replacement. Independently read
 the same repository's current issue disposition, linked old PR's exact state,
 all PRs on the old job branch, and replacement's merged state/commit/base; fail
-closed on mismatch, truncation, error or unknown. The old PR must be closed
-(unmerged); the replacement must be merged; an open job-branch PR refuses.
+closed on mismatch, truncation, error or unknown. For replacement, a linked old PR must exist and be closed
+(unmerged); a retirement with no linked old PR is permitted; the replacement must be merged; an open job-branch PR refuses.
 The expected base must match the attempt's configured base. A wrong-target
 legacy main attempt whose work was later accepted on staging cannot use this
 replacement kind. A future, separately reviewed **scope retirement** receipt
@@ -45,8 +45,13 @@ legacy cases stay active pending an explicit separate contract.
 
 Bind the fresh observation to the current SourceClosureIdentity and latest
 run. Observe after the receipt and no more than five minutes ago; reject
-future dates. Reopen/change, auth reload, new run, generation or identity
-change invalidates projection. The future reader must acquire authenticated
+future dates. An observed current contradiction (including reopen/change), auth reload,
+new run, generation or identity change invalidates projection. The helper
+compares fresh current state, not permanent revocation: a source reclose
+with a different recorded closure time refuses, but a closed old PR reopened
+and reclosed or retired-open source closed and reopened between observations
+may not be detectable. Before live integration, separately review whether
+a transition/version identity is needed to revoke prior receipts permanently. The future reader must acquire authenticated
 evidence through the configured repo, reuse #14–16 bounded cache and auth
 generation, and ensure final attempt/run CAS when publishing the snapshot.
 No reliance on mutable updated_at for historic failure chronology.
@@ -64,7 +69,8 @@ Synthetic table tests cover exact receipt and evidence matches, missing or
 mismatched fields, stale/future observations, open/reopened source or old PR,
 new branch PR, new or active run, changed generation, other repository, wrong
 base or merge SHA, missing actor and retired non-work intake. Assert original
-ticket/run state and spend remain unchanged. Unknown evidence stays active.
+ticket/run state and spend remain unchanged. Unknown evidence stays active. A replacement with no linked old PR is refused;
+non-work retirement without an old PR remains possible with complete evidence.
 
 Actual admin receipt persistence, authenticated GitHub replacement reads,
 read-only list/detail/board integration and PostgreSQL/SQLite tests are

@@ -81,7 +81,7 @@ func EvaluateLegacyDisposition(t Ticket, runs []Run, r LegacyDispositionReceipt,
 	}
 	switch r.Kind {
 	case DispositionReplaced:
-		if t.BaseBranch == "" || e.SourceState != "closed" || e.SourceReason != "completed" ||
+		if t.PRNumber < 1 || t.BaseBranch == "" || e.SourceState != "closed" || e.SourceReason != "completed" ||
 			r.ReplacementPR < 1 || r.ReplacementPR == t.PRNumber || !dispositionSHA.MatchString(r.ReplacementSHA) ||
 			r.ReplacementBase != t.BaseBranch || e.ReplacementRepo != t.Repo ||
 			e.ReplacementPR != r.ReplacementPR || e.ReplacementState != PRMerged ||
