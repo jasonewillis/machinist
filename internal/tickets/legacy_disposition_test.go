@@ -183,3 +183,27 @@ func TestLegacyDispositionRetiredNonWorkIntake(t *testing.T) {
 		t.Fatalf("unexpected replacement %q", got)
 	}
 }
+
+func TestLegacyDispositionWrongTargetScopeRetirement(t *testing.T) {
+	ticket, runs, r, e, now := legacyFixture()
+	ticket.BaseBranch = "main"
+	e.Identity = ticket.SourceClosureIdentity()
+	r.OriginalBase = "main"
+	if got := EvaluateLegacyDisposition(ticket, runs, r, e, now); got != "" {
+		t.Fatalf("same-base claim for wrong target %q", got)
+	}
+	r.Kind = DispositionScopeRetired
+	if got := EvaluateLegacyDisposition(ticket, runs, r, e, now); got != DispositionScopeRetired {
+		t.Fatalf("scope retirement %q", got)
+	}
+	r.OriginalBase = "other"
+	if got := EvaluateLegacyDisposition(ticket, runs, r, e, now); got != "" {
+		t.Fatalf("wrong original base accepted %q", got)
+	}
+	r.OriginalBase = "main"
+	r.ReplacementBase = "main"
+	e.ReplacementBase = "main"
+	if got := EvaluateLegacyDisposition(ticket, runs, r, e, now); got != "" {
+		t.Fatalf("same-base scope retirement accepted %q", got)
+	}
+}
