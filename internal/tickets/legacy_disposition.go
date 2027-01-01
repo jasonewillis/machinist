@@ -8,13 +8,14 @@ import (
 )
 
 const (
-	DispositionReplaced = "replaced"
-	DispositionRetired  = "retired"
+	DispositionReplaced     = "replaced"
+	DispositionRetired      = "retired"
+	DispositionScopeRetired = "scope_retired"
 )
 
 var dispositionSHA = regexp.MustCompile("^[0-9a-f]{40}$")
 
-// LegacyDispositionReceipt is an inactive design contract. ONLY a trusted
+// LegacyDispositionReceipt is used by the nonpersistent preview. ONLY a trusted
 // control-plane admin receipt reader may supply it; its fields are not proof of
 // actor authentication. Do not deserialize arbitrary requests into this helper.
 type LegacyDispositionReceipt struct {
@@ -24,11 +25,11 @@ type LegacyDispositionReceipt struct {
 	Kind, ActorID, Rationale                       string
 	AttestedAt, SourceClosedAt                     time.Time
 	SourceState, SourceReason                      string
-	ReplacementSHA, ReplacementBase                string
+	ReplacementSHA, ReplacementBase, OriginalBase  string
 }
 
 // LegacyDispositionEvidence is an authenticated, complete current observation,
-// not a user assertion. The future reader owns repo/auth verification, source
+// not a user assertion. The control-plane reader owns repo/auth verification, source
 // and PR identity checks, freshness and CAS. Unknown evidence must not be
 // represented as complete.
 type LegacyDispositionEvidence struct {
@@ -43,7 +44,8 @@ type LegacyDispositionEvidence struct {
 }
 
 // EvaluateLegacyDisposition returns only a historical display classification.
-// It is intentionally not wired to a live endpoint. Runs must be the full
+// It is wired only to the nonpersistent admin preview, not the ordinary board.
+// Runs must be the full
 // current store inventory, oldest first; no run time is used as failure time.
 func EvaluateLegacyDisposition(t Ticket, runs []Run, r LegacyDispositionReceipt, e LegacyDispositionEvidence, now time.Time) string {
 	if t.State != StateFailed || t.Source != "github" || t.Origin != "github" ||
@@ -80,19 +82,21 @@ func EvaluateLegacyDisposition(t Ticket, runs []Run, r LegacyDispositionReceipt,
 		return ""
 	}
 	switch r.Kind {
-	case DispositionReplaced:
+	case DispositionReplaced, DispositionScopeRetired:
 		if t.PRNumber < 1 || t.BaseBranch == "" || e.SourceState != "closed" || e.SourceReason != "completed" ||
 			r.ReplacementPR < 1 || r.ReplacementPR == t.PRNumber || !dispositionSHA.MatchString(r.ReplacementSHA) ||
-			r.ReplacementBase != t.BaseBranch || e.ReplacementRepo != t.Repo ||
+			e.ReplacementRepo != t.Repo || r.ReplacementBase == "" ||
 			e.ReplacementPR != r.ReplacementPR || e.ReplacementState != PRMerged ||
-			e.ReplacementSHA != r.ReplacementSHA || e.ReplacementBase != r.ReplacementBase {
+			e.ReplacementSHA != r.ReplacementSHA || e.ReplacementBase != r.ReplacementBase ||
+			(r.Kind == DispositionReplaced && (r.ReplacementBase != t.BaseBranch || (r.OriginalBase != "" && r.OriginalBase != t.BaseBranch))) ||
+			(r.Kind == DispositionScopeRetired && (r.OriginalBase != t.BaseBranch || r.ReplacementBase == t.BaseBranch)) {
 			return ""
 		}
 	case DispositionRetired:
 		if (e.SourceState != "open" && e.SourceState != "closed") ||
 			(e.SourceState == "open" && e.SourceReason != "") ||
 			(e.SourceState == "closed" && e.SourceReason != "not_planned") ||
-			r.ReplacementPR != 0 || r.ReplacementSHA != "" || r.ReplacementBase != "" ||
+			r.ReplacementPR != 0 || r.ReplacementSHA != "" || r.ReplacementBase != "" || r.OriginalBase != "" ||
 			e.ReplacementPR != 0 || e.ReplacementRepo != "" || e.ReplacementSHA != "" ||
 			e.ReplacementBase != "" || e.ReplacementState != "" {
 			return ""
