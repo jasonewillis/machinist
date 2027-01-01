@@ -157,7 +157,7 @@ func TestJobsSourceClosureReconcilesWithoutChangingAttempts(t *testing.T) {
 	tick := time.NewTicker(5 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		if _, ok := f.server.observedSourceClosure(originals[0]); ok {
+		if _, ok := f.server.observedSourceClosure(t.Context(), originals[0]); ok {
 			break
 		}
 		select {

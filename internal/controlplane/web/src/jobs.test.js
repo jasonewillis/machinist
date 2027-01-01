@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { boardDoneLimit, boardOf, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, normalizeRepos, quickCounts, repoFilterLabel, reposOf, runningJobs, sortJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
+import { boardDoneLimit, boardOf, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, jobNextAction, sourceClosureDetail, legacyReplacementLink, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, normalizeRepos, quickCounts, repoFilterLabel, reposOf, runningJobs, sortJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
 
 test("ticket states read as the UI's job states, keeping waiting and pr_ready distinct from done", () => {
   assert.equal(jobState({ state: "working" }), "queued");
@@ -364,4 +364,15 @@ test("closed source work leaves active failures without pretending the attempt s
   assert.equal(jobState({ ...closed[0], state: "pr_ready" }), "needs_you");
   assert.equal(ticketsPath({ quick: "source_closed", reconcile: true }),
     "/api/v1/tickets?state=source_closed&view=board&done_limit=20&reconcile=1");
+});
+
+test("verified legacy disposition stays historical, not Done, and names the replacement target", () => {
+  const row = { state: "failed", repo: "owner/repo", source_closure_reason: "completed", source_closed_at: "2026-01-01T12:00:00Z", pr_number: 7,
+    legacy_disposition: { kind: "scope_retired", original_base: "main", replacement_base: "staging", replacement_pr: 9 } };
+  assert.equal(jobState(row), "source_closed");
+  assert.match(sourceClosureDetail(row), /wrong target \(main\).*#9 verified merged into staging; no shipment to the original target/);
+  assert.equal(jobNextAction(row).url, "https://github.com/owner/repo/pull/9");
+  assert.equal(legacyReplacementLink({ ...row, repo: "https://untrusted.example" }), "");
+  assert.match(sourceClosureDetail({ ...row, legacy_disposition: { ...row.legacy_disposition, kind: "replaced", original_base: "staging" } }), /Attempt failed|attempt failed/);
+  assert.equal(jobState({ ...row, source_closed_at: undefined }), "failed");
 });

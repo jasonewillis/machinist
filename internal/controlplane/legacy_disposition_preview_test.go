@@ -18,7 +18,16 @@ import (
 	"github.com/owainlewis/machinist/internal/tickets"
 )
 
-func TestLegacyDispositionPreviewUsesRealBoardListAndDetail(t *testing.T) {
+type legacyExample struct {
+	ticket                    tickets.Ticket
+	runID                     string
+	oldBase, newBase, kind    string
+	issue, oldPR, replacement int
+	closedAt                  time.Time
+}
+type legacyPullFixture func(int, string, string, bool, string) map[string]any
+
+func newLegacyDispositionFixture(t *testing.T) (*fixture, []legacyExample, string, legacyPullFixture, *time.Time, string) {
 	// Emulate old schema only in a fresh, isolated fictional SQLite fixture.
 	// The preview itself never writes ticket/run/receipt data.
 	path := filepath.Join(t.TempDir(), "legacy.db")
@@ -29,14 +38,7 @@ func TestLegacyDispositionPreviewUsesRealBoardListAndDetail(t *testing.T) {
 	base := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	at := base
 	store.SetClock(func() time.Time { return at })
-	type example struct {
-		ticket                    tickets.Ticket
-		runID                     string
-		oldBase, newBase, kind    string
-		issue, oldPR, replacement int
-		closedAt                  time.Time
-	}
-	var examples []example
+	var examples []legacyExample
 	for i, b := range []string{"staging", "main"} {
 		at = base
 		n := i + 1
@@ -75,7 +77,7 @@ func TestLegacyDispositionPreviewUsesRealBoardListAndDetail(t *testing.T) {
 		if b == "main" {
 			kind = tickets.DispositionScopeRetired
 		}
-		examples = append(examples, example{ticket: ticket, runID: run.ID, oldBase: b, newBase: "staging", kind: kind, issue: n, oldPR: 100 + n, replacement: 200 + n, closedAt: base.Add(3 * time.Minute)})
+		examples = append(examples, legacyExample{ticket: ticket, runID: run.ID, oldBase: b, newBase: "staging", kind: kind, issue: n, oldPR: 100 + n, replacement: 200 + n, closedAt: base.Add(3 * time.Minute)})
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
@@ -116,7 +118,7 @@ func TestLegacyDispositionPreviewUsesRealBoardListAndDetail(t *testing.T) {
 	f := fixture{server: server, store: store, http: web, token: token, github: github}
 	sha := strings.Repeat("a", 40)
 	pull := func(n int, b, branch string, merged bool, mergeSHA string) map[string]any {
-		return map[string]any{"number": n, "state": "closed", "draft": false, "merged": merged, "merge_commit_sha": mergeSHA,
+		return map[string]any{"number": n, "state": "closed", "draft": false, "merged": merged, "merge_commit_sha": mergeSHA, "closed_at": base.Add(4 * time.Minute),
 			"head": map[string]any{"sha": sha, "ref": branch, "repo": map[string]any{"full_name": "owner/repo"}},
 			"base": map[string]any{"sha": sha, "ref": b, "repo": map[string]any{"full_name": "owner/repo", "default_branch": "main"}}}
 	}
@@ -126,6 +128,12 @@ func TestLegacyDispositionPreviewUsesRealBoardListAndDetail(t *testing.T) {
 		github.SetPullEvidence(x.oldPR, pull(x.oldPR, x.oldBase, x.ticket.Branch(), false, ""))
 		github.SetPullEvidence(x.replacement, pull(x.replacement, x.newBase, "replacement", true, sha))
 	}
+	return &f, examples, sha, pull, &now, path
+}
+
+func TestLegacyDispositionPreviewUsesRealBoardListAndDetail(t *testing.T) {
+	f, examples, sha, pull, _, _ := newLegacyDispositionFixture(t)
+	store, token, github, web := f.store, f.token, f.github, f.http
 	for _, x := range examples {
 		t.Run(x.kind, func(t *testing.T) {
 			prior, err := store.Ticket(t.Context(), x.ticket.ID)

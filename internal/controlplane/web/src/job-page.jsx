@@ -6,7 +6,7 @@ import { AgentBadges } from "./agent-badge.jsx";
 import { harnessList, labelList, waitingForRunner } from "./agents.js";
 import { restartBlockedByGate, restartBlockedByLinkedPR } from "./bulk-rerun.js";
 import { State, relativeTime, useNow } from "./display.jsx";
-import { failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, sourceClosureDetail, stateLabels, resumableStep } from "./jobs.js";
+import { failureReason, formatDuration, isFinished, jobState, linkParts, mergeGate, noPullRequest, prLink, prState, sourceLink, sourceLinkText, sourceClosureDetail, legacyReplacementLink, stateLabels, resumableStep } from "./jobs.js";
 import { RiskBadge } from "./risk-badge.jsx";
 import { jobHref } from "./routes.js";
 import { retryHref } from "./retry.js";
@@ -806,7 +806,7 @@ export function JobView({ detail, role = "admin", error = "", onRetry, retrying 
     {state === "cancelled" && gateHeld && <p className="page-note" role="status">
       This job cannot restart because its approval gate {ticket.gate.decision === "denied" ? "was denied" : "timed out"}.
     </p>}
-    {state === "source_closed" && <p className="page-note" role="status">{sourceClosureDetail(ticket)} <a href={original} target="_blank" rel="noreferrer">View source issue.</a></p>}
+    {state === "source_closed" && <p className="page-note" role="status">{sourceClosureDetail(ticket)} <a href={original} target="_blank" rel="noreferrer">View source issue.</a>{legacyReplacementLink(ticket) && <> <a href={legacyReplacementLink(ticket)} target="_blank" rel="noreferrer">View replacement PR.</a></>}</p>}
     {finished && linkHeld && state !== "source_closed" && <p className="page-note" role="status">{shipped ? "The linked PR already merged. No rerun needed." : "Check the linked PR before starting more work."}</p>}
     {canRun && state === "failed" && !shipped && <AssistedRecovery ticketID={ticket.id} recovery={detail.recovery} linkedPR={pr} onDone={onChange} onSignedOut={onSignedOut} />}
     <dl className="job-facts">

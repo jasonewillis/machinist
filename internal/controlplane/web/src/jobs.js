@@ -92,16 +92,25 @@ function reviewPRLink(ticket) {
 
 // Source closure is a tracker disposition, not a successful attempt or merge.
 export function sourceClosureDetail(ticket) {
+  const receipt = ticket?.legacy_disposition;
+  if (receipt?.kind === "scope_retired") return `Original attempt failed and was retired for the wrong target (${receipt.original_base}). Admin-attested replacement #${receipt.replacement_pr} verified merged into ${receipt.replacement_base}; no shipment to the original target is asserted.`;
+  if (receipt?.kind === "replaced") return `Original attempt failed; admin-attested replacement #${receipt.replacement_pr} verified merged into ${receipt.replacement_base}.`;
   return ticket?.source_closure_reason === "completed"
     ? "Attempt failed; source closed as completed. Delivery not verified."
     : "Attempt failed; source closed as not planned.";
 }
 
+export function legacyReplacementLink(ticket) {
+  const receipt = ticket?.legacy_disposition;
+  if (!["replaced", "scope_retired"].includes(receipt?.kind)) return "";
+  return reviewPRLink({ repo: ticket.repo, pr_number: receipt.replacement_pr });
+}
+
 export function jobNextAction(ticket, running = false) {
   const state = jobState(ticket, running);
   if (state === "source_closed") return {
-    label: "View closed source",
-    url: sourceLink(ticket),
+    label: legacyReplacementLink(ticket) ? "View replacement PR" : "View closed source",
+    url: legacyReplacementLink(ticket) || sourceLink(ticket),
     detail: sourceClosureDetail(ticket),
   };
   if (state === "failed") {

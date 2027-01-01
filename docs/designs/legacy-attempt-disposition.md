@@ -6,10 +6,10 @@ mutable PR metadata. For two observed cases the authenticated closure event had
 no merge commit/source, and the replacement PR had no closing issue reference.
 Cross-references and comment prose are not authoritative replacements.
 
-The first slice (#18) defines the pure decision contract. The next bounded
+The first slice (#18) defines the pure decision contract. The second bounded
 preview slice adds a read-only admin endpoint, described below. Neither
 persists a receipt, migrates a database, modifies ordinary Jobs GET views or
-changes live cards. Review a durable receipt writer separately.
+changes live cards. The separate durable draft slice is described at the end.
 
 ## Contract
 
@@ -71,8 +71,8 @@ base or merge SHA, missing actor and retired non-work intake. Assert original
 ticket/run state and spend remain unchanged. Unknown evidence stays active. A replacement with no linked old PR is refused;
 non-work retirement without an old PR remains possible with complete evidence.
 
-Actual admin receipt persistence and normal shared Jobs board activation are
-intentionally separate reviewable slices; neither is implemented here.
+Admin receipt persistence and normal shared Jobs board integration are not
+part of the preview slice and are implemented only in the later durable draft.
 
 
 ## Bounded admin-only preview slice
@@ -122,7 +122,7 @@ unknown merge hash, contradictory merged/draft replacement, recorded gate hold,
 new attempt during a delayed lookup, and mismatch. No real GitHub
 queries, database or board changes, credentials or paid calls.
 
-## Next durable slice (proposal, not approved or activated)
+## Durable slice planning (historical proposal, not activated)
 
 Use an existing full-admin-only application route that creates an explicit
 receipt via the normal transactional store (never direct database edits).
@@ -136,3 +136,64 @@ revocation, normal read-only list/detail/board may consume fresh independently
 verified receipts through the existing bounded #14–16 projection/cache with
 run/attempt CAS. That is the activation slice; it needs tests showing counts,
 history and revocation, not a live receipt or deployment implied by this draft.
+
+## Durable receipt and shared projection slice (draft)
+
+The durable path is deliberately distinct from preview. Existing full-admin
+scope may explicitly POST `/api/v1/tickets/{id}/dispositions` using the same
+receipt assertion fields; the server derives actor/time and independently reads
+the exact source, old PR, replacement and same-repo branch. It returns a new
+receipt ID, not a ticket transition. Authenticated GET on that URL reads the
+receipt audit history, and explicit POST
+`/api/v1/tickets/{id}/dispositions/{receipt}/revoke` records revocation actor,
+time and rationale. Read/run/runner scoped callers cannot create, read the
+receipt audit rationale, or revoke. Every create/revoke uses the existing
+admin scope and normal transactional store in both databases. No other
+authorization is gained, no receipt is automatically created or renewed, and
+no ticket/run/merge/dispatch/spend state is changed.
+
+The create operation also captures two immutable GitHub closure event IDs
+(source issue and old PR), verifies latest event type/timestamp against current
+REST closure, and fingerprints the complete same-repository job-branch PR
+inventory. Timeline reads are bounded to at most three 100-event pages per
+identity; an incomplete, malformed, unordered, contradictory or unresolved
+response refuses. A reclose in the same timestamp second has a different
+event ID; it cannot restore the old receipt. New branch PR inventory likewise
+invalidates even if the added PR is already closed. Current open PRs, gate
+holds, new run/generation, wrong target/hash and unknown evidence refuse.
+Other historical branch PRs that reopen/reclose between observations without
+changing the current inventory are not asserted to be independently detected;
+old linked PR and source closure event IDs are checked directly.
+
+The durable record is immutable except explicit one-way revocation fields.
+There is at most one active receipt per ticket. Reattestation after revocation
+is a new receipt ID and fresh evidence, retaining older receipts. Credential
+identity at attestation is an audit fact, not a stored credential; a full admin
+can revoke a receipt. Reads never create or revoke. An invalid or revoked
+receipt for the exact current legacy run bars fallback to the old timestamp
+heuristic; actual new attempts are handled under existing rules. Unknown or
+transient GitHub evidence is active Failed, without deleting the receipt.
+A transient failure may recover only with the identical receipt, source/old
+closure IDs and branch inventory. Ticket deletion retains existing deletion
+semantics, including receipt rows; no automatic deletion is introduced.
+
+Ordinary opt-in Jobs reconciliation reuses the existing bounded five-minute
+positive/one-minute negative cache and repo/auth generation. Receipt ID and
+revocation identity participate in the cache lookup, so revocation is immediate
+in read snapshots. The ticket, latest terminal run, current active receipt and
+gate/shipping state are revalidated inside the same read-only store snapshot
+used for board/list counts and rows; detail uses the same CAS. Direct detail
+with no fresh observation stays Failed rather than making a new unbounded
+GitHub lookup. Normal board/list refresh settles that evidence; detail then
+agrees. After cache expiry, a reopened or contradictory source becomes active.
+Receipt projection uses the existing Closed source history, preserving raw
+failed state, original PR, entries, runs and spend. The existing row/detail
+shows the admin-attested replacement and target, explicitly denies original
+shipment for scope retirement, and links to the replacement. No new parallel
+UI, scheduler, hidden records, Done conversion or launch action.
+
+This slice remains draft-only; all migrations and receipts are exercised in
+isolated synthetic databases, no live activation, live receipts, production
+schema access, paid calls or deployment. Open/non-work retirements remain
+outside durable receipt API because no closed source event exists; a separate
+explicit contract is needed if the owner elects that scope.

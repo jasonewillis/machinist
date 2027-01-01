@@ -3,6 +3,7 @@ package controlplane
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -52,6 +53,14 @@ type legacyPreviewResponse struct {
 // not a mutation, new authority, persisted attestation or automatic receipt.
 // Ordinary GET routes, raw history, statistics and retry/merge remain untouched.
 func (s *Server) previewLegacyDisposition(w http.ResponseWriter, req *http.Request, _ string) {
+	s.legacyDispositionRequest(w, req, false)
+}
+
+func (s *Server) createLegacyDisposition(w http.ResponseWriter, req *http.Request, _ string) {
+	s.legacyDispositionRequest(w, req, true)
+}
+
+func (s *Server) legacyDispositionRequest(w http.ResponseWriter, req *http.Request, persist bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	ctx := req.Context()
 	refuse := func() {
@@ -115,17 +124,36 @@ func (s *Server) previewLegacyDisposition(w http.ResponseWriter, req *http.Reque
 	// Existing projections are shared, not replaced by a preview-only counting
 	// implementation. Include other current, independently observed closures.
 	filter := tickets.TicketFilter{Repo: t.Repo}
-	closures, err := s.observedSourceClosures(ctx, filter)
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, err)
-		return
+	var closures map[string]tickets.SourceClosure
+	if !persist {
+		closures, err = s.observedSourceClosures(ctx, filter)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, err)
+			return
+		}
 	}
 	// Take the last target observation explicitly after refreshing the other
 	// projections, so no later contradictory target result is overwritten.
-	e, err := s.readLegacyPreviewEvidence(ctx, repo, t, r)
+	e, err := s.readLegacyPreviewEvidence(ctx, repo, t, r, persist)
 	if err != nil || tickets.EvaluateLegacyDisposition(t, runs, r, e, s.currentTime()) != r.Kind ||
 		s.githubCache.generation() != generation {
 		refuse()
+		return
+	}
+	if persist {
+		r.SourceClosureEventID, r.OldPRClosureEventID = e.SourceClosureEventID, e.OldPRClosureEventID
+		r.BranchFingerprint = e.BranchFingerprint
+		saved, err := s.store.SaveLegacyDisposition(ctx, r, e)
+		if err != nil {
+			if errors.Is(err, tickets.ErrLegacyDisposition) {
+				refuse()
+			} else {
+				writeTicketError(w, err)
+			}
+			return
+		}
+		s.audit(req, "job.legacy_disposition.created", actor, p.Name, t.ID, "succeeded", slog.String("receipt_id", saved.ID))
+		writeJSON(w, http.StatusCreated, map[string]any{"receipt_id": saved.ID, "disposition": r.Kind, "original_attempt_state": tickets.StateFailed})
 		return
 	}
 	closures[t.ID] = tickets.SourceClosure{SourceClosureIdentity: t.SourceClosureIdentity(), ClosedAt: e.SourceClosedAt, Reason: "completed"}
@@ -180,7 +208,7 @@ func (s *Server) previewLegacyDisposition(w http.ResponseWriter, req *http.Reque
 		Board: board, List: list, Ticket: detail, Runs: runs, Entries: entries})
 }
 
-func (s *Server) readLegacyPreviewEvidence(ctx context.Context, repo string, t tickets.Ticket, r tickets.LegacyDispositionReceipt) (tickets.LegacyDispositionEvidence, error) {
+func (s *Server) readLegacyPreviewEvidence(ctx context.Context, repo string, t tickets.Ticket, r tickets.LegacyDispositionReceipt, durable bool) (tickets.LegacyDispositionEvidence, error) {
 	ctx, cancel := context.WithTimeout(ctx, jobEvidenceLookupTimeout)
 	defer cancel()
 	release, err := s.acquireGitHubSlot(ctx)
@@ -196,15 +224,76 @@ func (s *Server) readLegacyPreviewEvidence(ctx context.Context, repo string, t t
 	if err != nil || old.State != ghclient.StateClosed || old.HeadRef != t.Branch() || !strings.EqualFold(old.HeadRepo, repo) || old.BaseRef != r.OriginalBase {
 		return tickets.LegacyDispositionEvidence{}, errors.New("old pull request unverified")
 	}
-	noOpen, err := s.client.ConfirmClosedPRAndNoOpen(ctx, repo, t.Branch(), r.OldPR)
-	if err != nil || !noOpen {
-		return tickets.LegacyDispositionEvidence{}, errors.New("old branch unverified")
+	var fingerprint string
+	if durable {
+		fingerprint, err = s.client.ClosedBranchFingerprint(ctx, repo, t.Branch(), r.OldPR)
+		if err != nil {
+			return tickets.LegacyDispositionEvidence{}, err
+		}
+	} else {
+		noOpen, err := s.client.ConfirmClosedPRAndNoOpen(ctx, repo, t.Branch(), r.OldPR)
+		if err != nil || !noOpen {
+			return tickets.LegacyDispositionEvidence{}, errors.New("old branch unverified")
+		}
 	}
 	replacement, err := s.client.ReadPullEvidence(ctx, repo, r.ReplacementPR)
 	if err != nil || replacement.State != ghclient.StateMerged || replacement.Draft {
 		return tickets.LegacyDispositionEvidence{}, errors.New("replacement unverified")
 	}
+	var sourceEvent, oldEvent int64
+	if durable {
+		sourceEvent, err = s.client.ReadClosureEvent(ctx, repo, r.IssueNumber, closure.ClosedAt)
+		if err != nil {
+			return tickets.LegacyDispositionEvidence{}, err
+		}
+		oldEvent, err = s.client.ReadClosureEvent(ctx, repo, r.OldPR, old.ClosedAt)
+		if err != nil {
+			return tickets.LegacyDispositionEvidence{}, err
+		}
+	}
 	return tickets.LegacyDispositionEvidence{Identity: t.SourceClosureIdentity(), LatestRunID: r.LatestRunID, ObservedAt: s.currentTime(), Complete: true, NoOpenBranchPR: true,
 		SourceState: "closed", SourceReason: closure.Reason, SourceClosedAt: closure.ClosedAt, OldPRState: tickets.PRClosed,
-		ReplacementPR: replacement.Number, ReplacementRepo: t.Repo, ReplacementState: tickets.PRMerged, ReplacementSHA: replacement.MergeSHA, ReplacementBase: replacement.BaseRef}, nil
+		ReplacementPR: replacement.Number, ReplacementRepo: t.Repo, ReplacementState: tickets.PRMerged, ReplacementSHA: replacement.MergeSHA, ReplacementBase: replacement.BaseRef, SourceClosureEventID: sourceEvent, OldPRClosureEventID: oldEvent, BranchFingerprint: fingerprint}, nil
+}
+
+// Revocation is an explicit action by an already-authenticated full operator.
+// No ticket status, receipt body or attempt history changes.
+func (s *Server) revokeLegacyDisposition(w http.ResponseWriter, req *http.Request, _ string) {
+	w.Header().Set("Cache-Control", "no-store")
+	p, ok := principalFromRequest(req)
+	if !ok || p.Role != tickets.UserRoleAdmin {
+		writeError(w, http.StatusForbidden, errors.New("full operator access required"))
+		return
+	}
+	var input struct {
+		Reason string `json:"reason"`
+	}
+	if !decodeJSON(w, req, maxRequestBytes, &input) {
+		return
+	}
+	actor := p.UserID
+	if p.Kind == "token" {
+		actor = p.TokenID
+	}
+	if err := s.store.RevokeLegacyDisposition(req.Context(), req.PathValue("id"), req.PathValue("receipt"), actor, input.Reason); err != nil {
+		writeError(w, http.StatusConflict, tickets.ErrLegacyDisposition)
+		return
+	}
+	s.audit(req, "job.legacy_disposition.revoked", actor, p.Name, req.PathValue("id"), "succeeded", slog.String("receipt_id", req.PathValue("receipt")))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) legacyDispositionHistory(w http.ResponseWriter, req *http.Request, _ string) {
+	w.Header().Set("Cache-Control", "no-store")
+	p, ok := principalFromRequest(req)
+	if !ok || p.Role != tickets.UserRoleAdmin {
+		writeError(w, http.StatusForbidden, errors.New("full operator access required"))
+		return
+	}
+	history, err := s.store.LegacyDispositionHistory(req.Context(), req.PathValue("id"))
+	if err != nil {
+		writeTicketError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, history)
 }

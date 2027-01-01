@@ -21,6 +21,8 @@ var dispositionSHA = regexp.MustCompile("^[0-9a-f]{40}$")
 type LegacyDispositionReceipt struct {
 	TicketID, Repo, SourceURL, Branch, LatestRunID string
 	IssueNumber, OldPR, ReplacementPR              int
+	SourceClosureEventID, OldPRClosureEventID      int64
+	BranchFingerprint                              string
 	FailureGeneration                              int64
 	Kind, ActorID, Rationale                       string
 	AttestedAt, SourceClosedAt                     time.Time
@@ -41,6 +43,8 @@ type LegacyDispositionEvidence struct {
 	OldPRState                                                         string
 	ReplacementRepo, ReplacementState, ReplacementSHA, ReplacementBase string
 	ReplacementPR                                                      int
+	SourceClosureEventID, OldPRClosureEventID                          int64
+	BranchFingerprint                                                  string
 }
 
 // EvaluateLegacyDisposition returns only a historical display classification.
@@ -50,6 +54,8 @@ type LegacyDispositionEvidence struct {
 func EvaluateLegacyDisposition(t Ticket, runs []Run, r LegacyDispositionReceipt, e LegacyDispositionEvidence, now time.Time) string {
 	if t.State != StateFailed || t.Source != "github" || t.Origin != "github" ||
 		t.ID == "" || t.Repo == "" || t.IssueNumber < 1 || t.PRNumber < 0 || t.Shipping != "" ||
+		(t.Gate != nil && (t.Gate.Decision != GateDecisionApproved || t.Gate.DecidedAt == nil)) ||
+		(t.MergeGateDecision != "" && t.MergeGateDecision != "approve") ||
 		(t.PRNumber > 0 && t.PRState != PRClosed) || t.FailedAt != nil || t.FailureGeneration != 0 ||
 		t.SourceURL != fmt.Sprintf("https://github.com/%s/issues/%d", t.Repo, t.IssueNumber) ||
 		r.TicketID != t.ID || r.Repo != t.Repo || r.SourceURL != t.SourceURL ||
@@ -58,6 +64,9 @@ func EvaluateLegacyDisposition(t Ticket, runs []Run, r LegacyDispositionReceipt,
 		strings.TrimSpace(r.Rationale) == "" || r.AttestedAt.IsZero() || r.AttestedAt.After(now) ||
 		r.AttestedAt.Before(t.CreatedAt) || r.SourceState != e.SourceState || r.SourceReason != e.SourceReason ||
 		!r.SourceClosedAt.Equal(e.SourceClosedAt) ||
+		(r.SourceClosureEventID != 0 && r.SourceClosureEventID != e.SourceClosureEventID) ||
+		(r.OldPRClosureEventID != 0 && r.OldPRClosureEventID != e.OldPRClosureEventID) ||
+		(r.BranchFingerprint != "" && r.BranchFingerprint != e.BranchFingerprint) ||
 		(e.SourceState == "closed" && (e.SourceClosedAt.IsZero() || e.SourceClosedAt.After(r.AttestedAt))) ||
 		(e.SourceState == "open" && !e.SourceClosedAt.IsZero()) ||
 		!e.Complete || !e.NoOpenBranchPR || !e.Identity.Matches(t) ||

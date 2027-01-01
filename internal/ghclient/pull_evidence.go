@@ -4,22 +4,24 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 )
 
 // PullEvidence is structured GitHub metadata, not a review or approval.
 type PullEvidence struct {
-	Number        int    `json:"number"`
-	State         string `json:"state"`
-	Draft         bool   `json:"draft"`
-	HeadSHA       string `json:"head_sha"`
-	BaseSHA       string `json:"base_sha"`
-	BaseRef       string `json:"base_ref"`
-	MergeSHA      string `json:"-"`
-	DefaultBranch string `json:"-"`
-	HeadRef       string `json:"-"`
-	HeadRepo      string `json:"-"`
-	MergeConflict bool   `json:"merge_conflict,omitempty"`
+	Number        int       `json:"number"`
+	State         string    `json:"state"`
+	Draft         bool      `json:"draft"`
+	HeadSHA       string    `json:"head_sha"`
+	BaseSHA       string    `json:"base_sha"`
+	BaseRef       string    `json:"base_ref"`
+	MergeSHA      string    `json:"-"`
+	ClosedAt      time.Time `json:"-"`
+	DefaultBranch string    `json:"-"`
+	HeadRef       string    `json:"-"`
+	HeadRepo      string    `json:"-"`
+	MergeConflict bool      `json:"merge_conflict,omitempty"`
 }
 
 // ReadPullEvidence takes one current observation of a pull request's state
@@ -42,8 +44,9 @@ func (c *Client) ReadPullEvidence(ctx context.Context, repository string, number
 		Draft          *bool
 		Merged         *bool
 		Mergeable      *bool
-		MergeableState string `json:"mergeable_state"`
-		MergeCommitSHA string `json:"merge_commit_sha"`
+		MergeableState string    `json:"mergeable_state"`
+		MergeCommitSHA string    `json:"merge_commit_sha"`
+		ClosedAt       time.Time `json:"closed_at"`
 		Head           struct {
 			SHA, Ref string
 			Repo     struct {
@@ -80,6 +83,6 @@ func (c *Client) ReadPullEvidence(ctx context.Context, repository string, number
 		return PullEvidence{}, &Error{Kind: ErrorMalformed, Operation: operation, Detail: "ambiguous pull request state"}
 	}
 	return PullEvidence{Number: number, State: state, Draft: *pr.Draft,
-		MergeSHA: pr.MergeCommitSHA, HeadSHA: strings.ToLower(pr.Head.SHA), BaseSHA: strings.ToLower(pr.Base.SHA), BaseRef: pr.Base.Ref, DefaultBranch: pr.Base.Repo.DefaultBranch, HeadRef: pr.Head.Ref, HeadRepo: pr.Head.Repo.FullName,
+		MergeSHA: pr.MergeCommitSHA, ClosedAt: pr.ClosedAt, HeadSHA: strings.ToLower(pr.Head.SHA), BaseSHA: strings.ToLower(pr.Base.SHA), BaseRef: pr.Base.Ref, DefaultBranch: pr.Base.Repo.DefaultBranch, HeadRef: pr.Head.Ref, HeadRepo: pr.Head.Repo.FullName,
 		MergeConflict: state == StateOpen && pr.Mergeable != nil && !*pr.Mergeable && pr.MergeableState == "dirty"}, nil
 }

@@ -628,17 +628,36 @@ func TestPostgresMigrationV14AddsScorerTables(t *testing.T) {
 }
 
 func TestPostgresMigrationV15AddsFailureChronology(t *testing.T) {
-	last := postgresMigrations[len(postgresMigrations)-1]
-	if last.version != 15 {
-		t.Fatalf("latest postgres migration = v%d, want v15", last.version)
+	var migration postgresMigration
+	for _, candidate := range postgresMigrations {
+		if candidate.version == 15 {
+			migration = candidate
+			break
+		}
 	}
-	joined := strings.Join(last.statements, "\n")
+	if migration.version != 15 {
+		t.Fatal("missing postgres migration v15")
+	}
+	joined := strings.Join(migration.statements, "\n")
 	for _, want := range []string{
 		`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS failed_at TEXT`,
 		`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS failure_generation BIGINT NOT NULL DEFAULT 0`,
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("v15 migration missing %q:\n%s", want, joined)
+		}
+	}
+}
+
+func TestPostgresMigrationV16AddsLegacyDispositionReceipts(t *testing.T) {
+	last := postgresMigrations[len(postgresMigrations)-1]
+	if last.version != 16 {
+		t.Fatalf("latest postgres migration v%d, want v16", last.version)
+	}
+	joined := strings.Join(last.statements, "\n")
+	for _, want := range []string{"CREATE TABLE IF NOT EXISTS legacy_dispositions", "legacy_disposition_active", "legacy_disposition_attempt", "revoked_at"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("v16 missing %q", want)
 		}
 	}
 }

@@ -149,6 +149,10 @@ case "$method $endpoint" in
   sha=${endpoint##*/}
   if [ "$(cat "$dir/commit-$sha" 2>/dev/null)" = missing ]; then echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi
   if [ -f "$dir/commit-$sha" ]; then cat "$dir/commit-$sha"; else echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi;;
+"GET repos/"*"/issues/"*"/timeline?"*)
+  number=$(printf %%s "$endpoint" | sed -n 's/.*issues\/\([0-9]*\)\/timeline.*/\1/p')
+  page=$(printf %%s "$endpoint" | sed -n 's/.*&page=\([0-9]*\).*/\1/p')
+  show "$dir/timeline-$number-$page" '[]';;
 "GET repos/"*"/issues/"*)
   number=${endpoint##*/}
   while [ -f "$dir/block-issue-$number" ]; do sleep 0.01; done
@@ -264,6 +268,11 @@ func (g *GitHub) BlockIssues(numbers ...int) func() {
 			}
 		}
 	}
+}
+
+// SetTimelinePage sets one synthetic closure history page.
+func (g *GitHub) SetTimelinePage(number, page int, body []map[string]any) {
+	g.write(fmt.Sprintf("timeline-%d-%d", number, page), body)
 }
 
 // SetIssuePR makes an issue number belong to a PR.
