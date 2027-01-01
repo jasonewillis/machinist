@@ -1,0 +1,104 @@
+package tickets
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	DispositionReplaced = "replaced"
+	DispositionRetired  = "retired"
+)
+
+var dispositionSHA = regexp.MustCompile("^[0-9a-f]{40}$")
+
+// LegacyDispositionReceipt is an inactive design contract. ONLY a trusted
+// control-plane admin receipt reader may supply it; its fields are not proof of
+// actor authentication. Do not deserialize arbitrary requests into this helper.
+type LegacyDispositionReceipt struct {
+	TicketID, Repo, SourceURL, Branch, LatestRunID string
+	IssueNumber, OldPR, ReplacementPR              int
+	FailureGeneration                              int64
+	Kind, ActorID, Rationale                       string
+	AttestedAt, SourceClosedAt                     time.Time
+	SourceState, SourceReason                      string
+	ReplacementSHA, ReplacementBase                string
+}
+
+// LegacyDispositionEvidence is an authenticated, complete current observation,
+// not a user assertion. The future reader owns repo/auth verification, source
+// and PR identity checks, freshness and CAS. Unknown evidence must not be
+// represented as complete.
+type LegacyDispositionEvidence struct {
+	Identity                                                           SourceClosureIdentity
+	LatestRunID                                                        string
+	ObservedAt, SourceClosedAt                                         time.Time
+	Complete, NoOpenBranchPR                                           bool
+	SourceState, SourceReason                                          string
+	OldPRState                                                         string
+	ReplacementRepo, ReplacementState, ReplacementSHA, ReplacementBase string
+	ReplacementPR                                                      int
+}
+
+// EvaluateLegacyDisposition returns only a historical display classification.
+// It is intentionally not wired to a live endpoint. Runs must be the full
+// current store inventory, oldest first; no run time is used as failure time.
+func EvaluateLegacyDisposition(t Ticket, runs []Run, r LegacyDispositionReceipt, e LegacyDispositionEvidence, now time.Time) string {
+	if t.State != StateFailed || t.Source != "github" || t.Origin != "github" ||
+		t.ID == "" || t.Repo == "" || t.IssueNumber < 1 || t.PRNumber < 0 || t.Shipping != "" ||
+		(t.PRNumber > 0 && t.PRState != PRClosed) || t.FailedAt != nil || t.FailureGeneration != 0 ||
+		t.SourceURL != fmt.Sprintf("https://github.com/%s/issues/%d", t.Repo, t.IssueNumber) ||
+		r.TicketID != t.ID || r.Repo != t.Repo || r.SourceURL != t.SourceURL ||
+		r.IssueNumber != t.IssueNumber || r.OldPR != t.PRNumber || r.Branch != t.Branch() ||
+		r.FailureGeneration != t.FailureGeneration || strings.TrimSpace(r.ActorID) == "" ||
+		strings.TrimSpace(r.Rationale) == "" || r.AttestedAt.IsZero() || r.AttestedAt.After(now) ||
+		r.AttestedAt.Before(t.CreatedAt) || r.SourceState != e.SourceState || r.SourceReason != e.SourceReason ||
+		!r.SourceClosedAt.Equal(e.SourceClosedAt) ||
+		(e.SourceState == "closed" && (e.SourceClosedAt.IsZero() || e.SourceClosedAt.After(r.AttestedAt))) ||
+		(e.SourceState == "open" && !e.SourceClosedAt.IsZero()) ||
+		!e.Complete || !e.NoOpenBranchPR || !e.Identity.Matches(t) ||
+		e.ObservedAt.IsZero() || e.ObservedAt.Before(r.AttestedAt) || e.ObservedAt.Before(t.UpdatedAt) || e.ObservedAt.After(now) ||
+		now.Sub(e.ObservedAt) >= 5*time.Minute || len(runs) == 0 {
+		return ""
+	}
+	for _, run := range runs {
+		if run.TicketID != t.ID || run.ID == "" || run.EndedAt == nil ||
+			run.EndedAt.After(r.AttestedAt) {
+			return ""
+		}
+		switch run.Status {
+		case RunSucceeded, RunFailed, RunCancelled, RunTimedOut, RunInterrupted:
+		default:
+			return ""
+		}
+	}
+	latest := runs[len(runs)-1].ID
+	if latest != r.LatestRunID || latest != e.LatestRunID ||
+		(t.PRNumber > 0 && e.OldPRState != PRClosed) || (t.PRNumber == 0 && e.OldPRState != "") {
+		return ""
+	}
+	switch r.Kind {
+	case DispositionReplaced:
+		if t.PRNumber < 1 || t.BaseBranch == "" || e.SourceState != "closed" || e.SourceReason != "completed" ||
+			r.ReplacementPR < 1 || r.ReplacementPR == t.PRNumber || !dispositionSHA.MatchString(r.ReplacementSHA) ||
+			r.ReplacementBase != t.BaseBranch || e.ReplacementRepo != t.Repo ||
+			e.ReplacementPR != r.ReplacementPR || e.ReplacementState != PRMerged ||
+			e.ReplacementSHA != r.ReplacementSHA || e.ReplacementBase != r.ReplacementBase {
+			return ""
+		}
+	case DispositionRetired:
+		if (e.SourceState != "open" && e.SourceState != "closed") ||
+			(e.SourceState == "open" && e.SourceReason != "") ||
+			(e.SourceState == "closed" && e.SourceReason != "not_planned") ||
+			r.ReplacementPR != 0 || r.ReplacementSHA != "" || r.ReplacementBase != "" ||
+			e.ReplacementPR != 0 || e.ReplacementRepo != "" || e.ReplacementSHA != "" ||
+			e.ReplacementBase != "" || e.ReplacementState != "" {
+			return ""
+		}
+	default:
+		return ""
+	}
+	return r.Kind
+}
