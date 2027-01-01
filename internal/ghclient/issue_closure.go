@@ -60,6 +60,19 @@ func (c *Client) ReadIssueClosure(ctx context.Context, repository string, number
 // state. Refuse truncated, malformed, or mismatching evidence. A new or
 // reopened PR remains actionable even if the source issue has closed.
 func (c *Client) ConfirmNoOpenPR(ctx context.Context, repository, branch string, linkedNumber int) (bool, error) {
+	return c.confirmNoOpenPR(ctx, repository, branch, linkedNumber, false)
+}
+
+// ConfirmClosedPRAndNoOpen additionally requires the linked PR itself to be
+// closed but unmerged in the same inventory, for an explicit legacy preview.
+func (c *Client) ConfirmClosedPRAndNoOpen(ctx context.Context, repository, branch string, linkedNumber int) (bool, error) {
+	if linkedNumber < 1 {
+		return false, fmt.Errorf("invalid linked PR identity")
+	}
+	return c.confirmNoOpenPR(ctx, repository, branch, linkedNumber, true)
+}
+
+func (c *Client) confirmNoOpenPR(ctx context.Context, repository, branch string, linkedNumber int, requireClosed bool) (bool, error) {
 	if err := validRepository(repository); err != nil {
 		return false, err
 	}
@@ -93,6 +106,9 @@ func (c *Client) ConfirmNoOpenPR(ctx context.Context, repository, branch string,
 			return false, nil
 		}
 		if ref.Number == linkedNumber {
+			if requireClosed && ref.State != StateClosed {
+				return false, nil
+			}
 			linkedFound = true
 		}
 	}

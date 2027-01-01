@@ -203,6 +203,11 @@ func TestLegacyDispositionPreviewUsesRealBoardListAndDetail(t *testing.T) {
 			if res.StatusCode != http.StatusConflict {
 				t.Fatalf("open branch %d", res.StatusCode)
 			}
+			github.SetBranchPR(prior.Branch(), x.oldPR, "MERGED", false)
+			res, _ = f.call(t, http.MethodPost, endpoint, token, input)
+			if res.StatusCode != http.StatusConflict {
+				t.Fatalf("contradictory merged linked branch PR %d", res.StatusCode)
+			}
 			github.SetBranchPR(prior.Branch(), x.oldPR, "CLOSED", false)
 			github.SetIssueEvidence(x.issue, map[string]any{"number": x.issue, "html_url": prior.SourceURL, "state": "open", "state_reason": "", "closed_at": nil})
 			res, _ = f.call(t, http.MethodPost, endpoint, token, input)
@@ -231,11 +236,36 @@ func TestLegacyDispositionPreviewUsesRealBoardListAndDetail(t *testing.T) {
 			if res.StatusCode != http.StatusConflict {
 				t.Fatalf("unknown merge hash %d", res.StatusCode)
 			}
+			contradictory := pull(x.replacement, x.newBase, "replacement", true, sha)
+			contradictory["draft"] = true
+			github.SetPullEvidence(x.replacement, contradictory)
+			res, _ = f.call(t, http.MethodPost, endpoint, token, input)
+			if res.StatusCode != http.StatusConflict {
+				t.Fatalf("merged draft contradiction %d", res.StatusCode)
+			}
 			github.SetPullEvidence(x.replacement, pull(x.replacement, x.newBase, "replacement", true, sha))
 			res, body = f.call(t, http.MethodGet, "/api/v1/tickets/"+prior.ID, token, nil)
 			if res.StatusCode != http.StatusOK || strings.Contains(string(body), `"source_closure_reason":"completed"`) {
 				t.Fatalf("ordinary detail mutated %d %s", res.StatusCode, body)
 			}
+			// A historical failed ticket with an explicit unresolved merge
+			// gate stays active rather than becoming a preview suggestion.
+			_, changed, err := store.Apply(t.Context(), prior.ID, tickets.StateFailed, tickets.Transition{State: tickets.StateFailed, MergeGate: &tickets.MergeGate{Decision: "human_review", Risk: "high", Reason: "Synthetic hold"}})
+			if err != nil || !changed {
+				t.Fatalf("hold setup %v %v", changed, err)
+			}
+			before := len(github.Calls())
+			res, _ = f.call(t, http.MethodPost, endpoint, token, input)
+			if res.StatusCode != http.StatusConflict || len(github.Calls()) != before {
+				t.Fatalf("hold %d", res.StatusCode)
+			}
+			// Fixture-only removal of hold before other cases; no receipt or
+			// preview modifies the recorded gate.
+			_, changed, err = store.Apply(t.Context(), prior.ID, tickets.StateFailed, tickets.Transition{State: tickets.StateFailed, MergeGate: &tickets.MergeGate{Decision: "approve", Risk: "low", Reason: "Synthetic fixture"}})
+			if err != nil || !changed {
+				t.Fatalf("hold reset %v %v", changed, err)
+			}
+
 		})
 	}
 	// Same existing RBAC: scoped operator and runner cannot assert relationships.

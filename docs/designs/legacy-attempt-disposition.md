@@ -91,12 +91,15 @@ non-work retirements stay outside this preview (pure helper only).
 The endpoint refuses nonlegacy ticket generations, missing runs, active runs,
 existing unresolved gate/shipping holds, unknown or wrong current evidence.
 It uses one bounded authenticated GitHub read group (issue closure, exact
-unmerged old PR and branch, no open same-repo branch PR, exact merged
+unmerged old PR and branch, linked old PR also unmerged/closed in the
+branch inventory, no open same-repo branch PR, exact merged
 replacement SHA and base). Actual same-base replacement requires the persisted
 original target. Different explicitly accepted target requires
 `scope_retired`, with a distinct message: no shipment to the original target
 is asserted. Fresh current state and auth generation are checked before and
-after the existing Jobs projection. Time, source identity and latest run are
+after the existing Jobs projection. Refresh other projections before taking
+the final explicit target observation; do not override a contradictory later
+read. Time, source identity and latest run are
 bound; no failure timestamp is inferred.
 
 Return the actual existing read-only board and closed-source list projection
@@ -114,7 +117,9 @@ The synthetic HTTP fixture migrates two fictional old failed attempts, one
 same-base and one wrong-target, and compares real board, list and detail
 projection counts while original state/spend/entries and ordinary board remain
 unchanged. Negative checks cover actor spoof, scope, wrong identity/target,
-reopened source/branch, unknown merge hash and mismatch. No real GitHub
+reopened source/branch, contradictory merged branch PR vs closed REST PR,
+unknown merge hash, contradictory merged/draft replacement, recorded gate hold,
+new attempt during a delayed lookup, and mismatch. No real GitHub
 queries, database or board changes, credentials or paid calls.
 
 ## Next durable slice (proposal, not approved or activated)

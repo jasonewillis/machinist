@@ -92,7 +92,7 @@ func (s *Server) previewLegacyDisposition(w http.ResponseWriter, req *http.Reque
 		(input.Kind == tickets.DispositionScopeRetired && input.ReplacementBase == t.BaseBranch) ||
 		input.SourceClosedAt.IsZero() || strings.TrimSpace(input.Rationale) == "" || len(input.Rationale) > 500 ||
 		(input.Kind != tickets.DispositionReplaced && input.Kind != tickets.DispositionScopeRetired) ||
-		(t.Gate != nil && t.Gate.WaitingSince != nil && t.Gate.DecidedAt == nil) ||
+		(t.Gate != nil && (t.Gate.Decision != tickets.GateDecisionApproved || t.Gate.DecidedAt == nil)) ||
 		(t.MergeGateDecision != "" && t.MergeGateDecision != "approve") {
 		refuse()
 		return
@@ -112,19 +112,20 @@ func (s *Server) previewLegacyDisposition(w http.ResponseWriter, req *http.Reque
 		FailureGeneration: t.FailureGeneration, ActorID: actor, AttestedAt: attested, Rationale: input.Rationale,
 		SourceState: "closed", SourceReason: "completed", SourceClosedAt: input.SourceClosedAt,
 		OriginalBase: input.OriginalBase, ReplacementPR: input.ReplacementPR, ReplacementSHA: input.ReplacementSHA, ReplacementBase: input.ReplacementBase}
-	e, err := s.readLegacyPreviewEvidence(ctx, repo, t, r)
-	if err != nil || tickets.EvaluateLegacyDisposition(t, runs, r, e, s.currentTime()) != r.Kind ||
-		s.githubCache.generation() != generation {
-		refuse()
-		return
-	}
-
 	// Existing projections are shared, not replaced by a preview-only counting
 	// implementation. Include other current, independently observed closures.
 	filter := tickets.TicketFilter{Repo: t.Repo}
 	closures, err := s.observedSourceClosures(ctx, filter)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	// Take the last target observation explicitly after refreshing the other
+	// projections, so no later contradictory target result is overwritten.
+	e, err := s.readLegacyPreviewEvidence(ctx, repo, t, r)
+	if err != nil || tickets.EvaluateLegacyDisposition(t, runs, r, e, s.currentTime()) != r.Kind ||
+		s.githubCache.generation() != generation {
+		refuse()
 		return
 	}
 	closures[t.ID] = tickets.SourceClosure{SourceClosureIdentity: t.SourceClosureIdentity(), ClosedAt: e.SourceClosedAt, Reason: "completed"}
@@ -195,12 +196,12 @@ func (s *Server) readLegacyPreviewEvidence(ctx context.Context, repo string, t t
 	if err != nil || old.State != ghclient.StateClosed || old.HeadRef != t.Branch() || !strings.EqualFold(old.HeadRepo, repo) || old.BaseRef != r.OriginalBase {
 		return tickets.LegacyDispositionEvidence{}, errors.New("old pull request unverified")
 	}
-	noOpen, err := s.client.ConfirmNoOpenPR(ctx, repo, t.Branch(), r.OldPR)
+	noOpen, err := s.client.ConfirmClosedPRAndNoOpen(ctx, repo, t.Branch(), r.OldPR)
 	if err != nil || !noOpen {
 		return tickets.LegacyDispositionEvidence{}, errors.New("old branch unverified")
 	}
 	replacement, err := s.client.ReadPullEvidence(ctx, repo, r.ReplacementPR)
-	if err != nil || replacement.State != ghclient.StateMerged {
+	if err != nil || replacement.State != ghclient.StateMerged || replacement.Draft {
 		return tickets.LegacyDispositionEvidence{}, errors.New("replacement unverified")
 	}
 	return tickets.LegacyDispositionEvidence{Identity: t.SourceClosureIdentity(), LatestRunID: r.LatestRunID, ObservedAt: s.currentTime(), Complete: true, NoOpenBranchPR: true,

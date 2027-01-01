@@ -15,7 +15,7 @@ const (
 
 var dispositionSHA = regexp.MustCompile("^[0-9a-f]{40}$")
 
-// LegacyDispositionReceipt is an inactive design contract. ONLY a trusted
+// LegacyDispositionReceipt is used by the nonpersistent preview. ONLY a trusted
 // control-plane admin receipt reader may supply it; its fields are not proof of
 // actor authentication. Do not deserialize arbitrary requests into this helper.
 type LegacyDispositionReceipt struct {
@@ -29,7 +29,7 @@ type LegacyDispositionReceipt struct {
 }
 
 // LegacyDispositionEvidence is an authenticated, complete current observation,
-// not a user assertion. The future reader owns repo/auth verification, source
+// not a user assertion. The control-plane reader owns repo/auth verification, source
 // and PR identity checks, freshness and CAS. Unknown evidence must not be
 // represented as complete.
 type LegacyDispositionEvidence struct {
@@ -44,7 +44,8 @@ type LegacyDispositionEvidence struct {
 }
 
 // EvaluateLegacyDisposition returns only a historical display classification.
-// It is intentionally not wired to a live endpoint. Runs must be the full
+// It is wired only to the nonpersistent admin preview, not the ordinary board.
+// Runs must be the full
 // current store inventory, oldest first; no run time is used as failure time.
 func EvaluateLegacyDisposition(t Ticket, runs []Run, r LegacyDispositionReceipt, e LegacyDispositionEvidence, now time.Time) string {
 	if t.State != StateFailed || t.Source != "github" || t.Origin != "github" ||
