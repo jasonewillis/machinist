@@ -189,6 +189,47 @@ func restoreCheckpoint(ctx context.Context, workspace Workspace, checkpoint *pro
 	return nil
 }
 
+// verifyRecoveryCheckout inspects the fetched checkout before assisted restore can
+// reset its local branch. Unlike legacy retries, new recovery does not replay
+// work when either the branch tip or base moved.
+func verifyRecoveryCheckout(ctx context.Context, workspace Workspace, checkpoint *protocol.Checkpoint) error {
+	if checkpoint == nil || checkpoint.BaseRef == "" || checkpoint.BaseSHA == "" || checkpoint.HeadSHA == "" {
+		return errors.New("assisted recovery stopped: checkpoint refs are incomplete")
+	}
+	ctx, cancel := context.WithTimeout(ctx, checkpointCommandTimeout)
+	defer cancel()
+	env := checkpointGitEnv(workspace.Environment)
+	remoteRef := checkpoint.BaseRef
+	switch {
+	case remoteRef == "origin/HEAD", remoteRef == "refs/remotes/origin/HEAD":
+		remoteRef = "HEAD"
+	case strings.HasPrefix(remoteRef, "refs/remotes/origin/"):
+		remoteRef = "refs/heads/" + strings.TrimPrefix(remoteRef, "refs/remotes/origin/")
+	case strings.HasPrefix(remoteRef, "origin/"):
+		remoteRef = "refs/heads/" + strings.TrimPrefix(remoteRef, "origin/")
+	case strings.HasPrefix(remoteRef, "refs/heads/"):
+	default:
+		return errors.New("assisted recovery stopped: saved base cannot be verified against origin")
+	}
+	remote, err := gitStdout(ctx, workspace.Directory, checkpointFetchGitEnv(env, workspace), "ls-remote", "--exit-code", "origin", remoteRef)
+	fields := strings.Fields(remote)
+	if err != nil || len(fields) != 2 || fields[0] != checkpoint.BaseSHA || fields[1] != remoteRef {
+		return errors.New("assisted recovery stopped: the remote base moved or cannot be verified")
+	}
+	base, err := gitStdout(ctx, workspace.Directory, env, "rev-parse", "--verify", "--end-of-options", checkpoint.BaseRef+"^{commit}")
+	if err != nil || base != checkpoint.BaseSHA {
+		return errors.New("assisted recovery stopped: the saved base moved or cannot be verified")
+	}
+	head, err := gitStdout(ctx, workspace.Directory, env, "rev-parse", "--verify", "HEAD")
+	if err != nil || (head != checkpoint.HeadSHA && head != checkpoint.BaseSHA) {
+		return errors.New("assisted recovery stopped: the checkout contains a different head")
+	}
+	if head != checkpoint.HeadSHA && len(checkpoint.Patch) == 0 {
+		return errors.New("assisted recovery stopped: the saved commit has no replayable patch")
+	}
+	return nil
+}
+
 func readCheckpointControlFiles(control string, extraFiles ...string) (map[string]string, error) {
 	files := map[string]string{}
 	for _, name := range protocol.CheckpointControlFiles {

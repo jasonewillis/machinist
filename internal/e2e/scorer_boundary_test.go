@@ -917,14 +917,14 @@ func TestTrustedScorerBoundary_MissingOrAmbiguousInputsSkipScoring(t *testing.T)
 	}})
 	s.waitForState(t, closedJob.ID, tickets.StateDone)
 
-	// Prepare a job whose first run opened a PR, whose rerun failed, and whose
-	// PR was then merged externally (SetPRState moves StateFailed+PRMerged to
+	// Prepare a job whose first run opened a PR, whose authorized follow-up
+	// failed, and whose PR was then merged externally (SetPRState moves StateFailed+PRMerged to
 	// StateDone, but the latest agent run failed -> must skip scoring).
 	failedMergedJob, created, err := s.store.CreateTicket(t.Context(), tickets.NewTicket{
 		Source:    "api",
 		Repo:      "owner/repo",
-		Title:     "Failed rerun later merged",
-		Body:      "Rerun fails before external merge.",
+		Title:     "Failed follow-up later merged",
+		Body:      "Follow-up fails before external merge.",
 		Agent:     "default",
 		CreatedBy: "alice",
 		SourceKey: "scorer-failed-merged",
@@ -934,8 +934,8 @@ func TestTrustedScorerBoundary_MissingOrAmbiguousInputsSkipScoring(t *testing.T)
 	}
 	failedOpen := s.waitForState(t, failedMergedJob.ID, tickets.StatePRReady)
 	writeFile(t, filepath.Join(s.output, "fail-next-builder"), "1", 0o600)
-	if _, err := s.store.Rerun(t.Context(), failedMergedJob.ID, "alice"); err != nil {
-		t.Fatalf("rerun failed-merged ticket: %v", err)
+	if _, err := s.store.Reply(t.Context(), failedMergedJob.ID, "alice", []tickets.Comment{{Body: "Continue work on the open PR."}}); err != nil {
+		t.Fatalf("continue failed-merged ticket: %v", err)
 	}
 	s.waitForState(t, failedMergedJob.ID, tickets.StateFailed)
 	s.github.SetBranchPRs(failedOpen.Branch(), []map[string]any{{
@@ -1185,12 +1185,20 @@ func TestTrustedScorerBoundary_CredentialAndWriteExposure(t *testing.T) {
 		assertScorerDirsCleanedUp(t, dataDir)
 	})
 
-	t.Run("empty Repository without host GH_TOKEN or App token currently fails RunToken", func(t *testing.T) {
+	t.Run("empty Repository without host GH_TOKEN or App token succeeds without GitHub token", func(t *testing.T) {
 		t.Setenv("GH_TOKEN", "")
 		local, dataDir := newScorerLocalRunner(t, []string{"OPENAI_API_KEY"})
 		out, _ := runPostCompletionScorer(t, local, dataDir, ev, "quality", "", "", 10*time.Second)
-		if out.Status != "unavailable" || !strings.Contains(out.Error, runner.ErrNoGitHubToken.Error()) {
-			t.Fatalf("outcome = %+v, want ErrNoGitHubToken", out)
+		if out.Status != "scored" {
+			t.Fatalf("outcome = %+v, want scored", out)
+		}
+		envBytes, err := os.ReadFile(filepath.Join(codexOut, "codex-env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		envText := string(envBytes)
+		if strings.Contains(envText, "\nGH_TOKEN=") || strings.HasPrefix(envText, "GH_TOKEN=") || strings.Contains(envText, "GITHUB_TOKEN=") {
+			t.Fatalf("expected no GitHub token in scorer step env:\n%s", envText)
 		}
 		assertScorerDirsCleanedUp(t, dataDir)
 	})

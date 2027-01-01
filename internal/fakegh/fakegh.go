@@ -59,8 +59,22 @@ case "$1 $2" in
 "pr create")
   number=$(cat "$dir/next-pr")
   echo $((number + 1)) > "$dir/next-pr"
-  while [ $# -gt 0 ]; do if [ "$1" = --body-file ]; then cp "$2" "$dir/pr-body-$number"; fi; shift; done
+  base=main
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --body-file) cp "$2" "$dir/pr-body-$number"; shift;;
+      --base) base=$2; shift;;
+    esac
+    shift
+  done
   branch=$(git branch --show-current)
+  head_sha=$(git rev-parse --verify HEAD 2>/dev/null)
+  if [ -n "$head_sha" ] && base_sha=$(git rev-parse --verify "refs/remotes/origin/$base" 2>/dev/null); then
+    repo=${MACHINIST_REPO:-owner/repo}
+    printf '{"number":%%s,"state":"open","draft":false,"merged":false,"head":{"sha":"%%s","ref":"%%s","repo":{"full_name":"%%s"}},"base":{"sha":"%%s","ref":"%%s","repo":{"full_name":"%%s","default_branch":"main"}}}\n' \
+      "$number" "$head_sha" "$branch" "$repo" "$base_sha" "$base" "$repo" > "$dir/.pull-evidence-$number.tmp"
+    mv "$dir/.pull-evidence-$number.tmp" "$dir/pull-evidence-$number"
+  fi
   printf '[{"number":%%s,"state":"OPEN","isCrossRepository":false}]' "$number" > "$dir/prlist-$(printf %%s "$branch" | tr / _)"
   cp "$dir/open-pr" "$dir/pr-$number"
   echo "https://github.com/owner/repo/pull/$number"
@@ -127,9 +141,21 @@ case "$method $endpoint" in
 "GET repos/"*"/pulls/"*"/reviews"*)
   number=$(printf %%s "$endpoint" | sed -n 's/.*pulls\/\([0-9]*\)\/reviews.*/\1/p')
   show "$dir/reviews-$number" '[[]]';;
+"GET repos/"*"/pulls/"*)
+  number=${endpoint##*/}
+  if [ -f "$dir/pull-evidence-$number" ]; then cat "$dir/pull-evidence-$number"; else echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi;;
 "GET repos/"*"/branches/"*) show "$dir/branch" '{"protected":true}';;
+"GET repos/"*"/commits/"*)
+  sha=${endpoint##*/}
+  if [ "$(cat "$dir/commit-$sha" 2>/dev/null)" = missing ]; then echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi
+  if [ -f "$dir/commit-$sha" ]; then cat "$dir/commit-$sha"; else echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi;;
+"GET repos/"*"/issues/"*"/timeline?"*)
+  number=$(printf %%s "$endpoint" | sed -n 's/.*issues\/\([0-9]*\)\/timeline.*/\1/p')
+  page=$(printf %%s "$endpoint" | sed -n 's/.*&page=\([0-9]*\).*/\1/p')
+  show "$dir/timeline-$number-$page" '[]';;
 "GET repos/"*"/issues/"*)
   number=${endpoint##*/}
+  while [ -f "$dir/block-issue-$number" ]; do sleep 0.01; done
   if [ "$(cat "$dir/issue-$number" 2>/dev/null)" = missing ]; then echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi
   show "$dir/issue-$number" '{"title":"An issue","body":"The issue text"}';;
 "GET repos/"*) show "$dir/repository" '{"default_branch":"main","permissions":{"admin":false}}';;
@@ -222,6 +248,33 @@ func (g *GitHub) SetIssue(number int, title, body string) {
 	g.write("issue-"+strconv.Itoa(number), map[string]string{"title": title, "body": body})
 }
 
+// SetIssueEvidence sets the structured issue response used by read-only checks.
+func (g *GitHub) SetIssueEvidence(number int, body map[string]any) {
+	g.t.Helper()
+	g.write("issue-"+strconv.Itoa(number), body)
+}
+
+// BlockIssues pauses selected issue reads until released, allowing tests to
+// observe an in-progress batch instead of depending on GitHub timing.
+func (g *GitHub) BlockIssues(numbers ...int) func() {
+	g.t.Helper()
+	for _, number := range numbers {
+		g.writeText("block-issue-"+strconv.Itoa(number), "")
+	}
+	return func() {
+		for _, number := range numbers {
+			if err := os.Remove(filepath.Join(g.dir, "block-issue-"+strconv.Itoa(number))); err != nil && !os.IsNotExist(err) {
+				g.t.Error(err)
+			}
+		}
+	}
+}
+
+// SetTimelinePage sets one synthetic closure history page.
+func (g *GitHub) SetTimelinePage(number, page int, body []map[string]any) {
+	g.write(fmt.Sprintf("timeline-%d-%d", number, page), body)
+}
+
 // SetIssuePR makes an issue number belong to a PR.
 func (g *GitHub) SetIssuePR(number int) {
 	g.t.Helper()
@@ -253,6 +306,10 @@ func (g *GitHub) SetMergeSHA(number int, sha string) {
 }
 
 // SetReviews sets a PR's reviews, as GitHub's REST API lists them.
+func (g *GitHub) SetPullEvidence(number int, body map[string]any) {
+	g.write(fmt.Sprintf("pull-evidence-%d", number), body)
+}
+
 func (g *GitHub) SetReviews(number int, reviews ...map[string]any) {
 	g.t.Helper()
 	g.write("reviews-"+strconv.Itoa(number), [][]map[string]any{reviews})
@@ -356,4 +413,16 @@ func lines(text string) []string {
 func (g *GitHub) SetScopes(scopes string) {
 	g.t.Helper()
 	g.writeText("scopes", scopes)
+}
+
+// SetCommit configures the JSON response for GET repos/{repo}/commits/{sha}.
+func (g *GitHub) SetCommit(sha string, body map[string]any) {
+	g.t.Helper()
+	g.write("commit-"+strings.ToLower(strings.TrimSpace(sha)), body)
+}
+
+// SetCommitNotFound makes GET repos/{repo}/commits/{sha} return HTTP 404.
+func (g *GitHub) SetCommitNotFound(sha string) {
+	g.t.Helper()
+	g.writeText("commit-"+strings.ToLower(strings.TrimSpace(sha)), "missing")
 }

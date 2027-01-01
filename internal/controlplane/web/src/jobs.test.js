@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { boardDoneLimit, boardOf, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, quickCounts, runningJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
+import { boardDoneLimit, boardOf, failureReason, filterJobs, formatDuration, isFinished, isWaitingForCI, linkParts, listPageSize, jobState, jobNextAction, sourceClosureDetail, legacyReplacementLink, mergeGate, mergeGateDecision, mergeGateRisk, newestFirst, noPullRequest, orderSources, paginationOf, prChip, prLink, prState, prSummary, normalizeRepos, quickCounts, repoFilterLabel, reposOf, runningJobs, sortJobs, runningTickets, sourceLabel, sourceLink, sourceLinkText, sourcesOf, stateLabels, ticketsPath } from "./jobs.js";
 
 test("ticket states read as the UI's job states, keeping waiting and pr_ready distinct from done", () => {
   assert.equal(jobState({ state: "working" }), "queued");
@@ -51,7 +51,7 @@ test("helpers", () => {
   assert.equal(formatDuration(undefined), "");
 });
 
-test("the board puts each job in Queued, Running, Review or Done", () => {
+test("the board puts each job in Queued, Running, Review, Failed or Done", () => {
   const at = minutes => new Date(Date.UTC(2026, 10, 19, 12, minutes)).toISOString();
   const tickets = [
     { id: "q_new", state: "working", created_at: at(5), updated_at: at(5) },
@@ -69,7 +69,8 @@ test("the board puts each job in Queued, Running, Review or Done", () => {
   assert.deepEqual(board.queued.map(job => job.ticket.id), ["q_old", "q_new"], "the next to run is on top");
   assert.deepEqual(board.running.map(job => [job.ticket.id, job.state]), [["ci", "waiting_for_ci"], ["r", "running"]]);
   assert.deepEqual(board.needs_you.map(job => [job.ticket.id, job.state]), [["held", "needs_you"], ["gate", "waiting"], ["review", "needs_you"]]);
-  assert.deepEqual(board.done.map(job => [job.ticket.id, job.state]), [["bad", "failed"], ["ok", "done"], ["stop", "cancelled"]]);
+  assert.deepEqual(board.failed.map(job => [job.ticket.id, job.state]), [["bad", "failed"]], "failed jobs get their own column");
+  assert.deepEqual(board.done.map(job => [job.ticket.id, job.state]), [["ok", "done"], ["stop", "cancelled"]]);
 });
 
 test("each running job carries the step it is on and its last action", () => {
@@ -169,8 +170,8 @@ test("quick filters pick jobs by state, and count within the source", () => {
   assert.deepEqual(pick("needs_person"), ["gate", "review"]);
   assert.deepEqual(pick("cancelled"), ["stop"]);
   assert.deepEqual(filterJobs(tickets, { source: "linear", quick: "done" }, running).map(job => job.id), ["review"]);
-  assert.deepEqual(quickCounts(tickets, "", running), { running: 1, done: 2, failed: 1, needs_person: 2, cancelled: 1 });
-  assert.deepEqual(quickCounts(tickets, "linear", running), { running: 1, done: 1, failed: 0, needs_person: 2, cancelled: 0 });
+  assert.deepEqual(quickCounts(tickets, "", running), { running: 1, done: 2, failed: 1, source_closed: 0, needs_person: 2, cancelled: 1 });
+  assert.deepEqual(quickCounts(tickets, "linear", running), { running: 1, done: 1, failed: 0, source_closed: 0, needs_person: 2, cancelled: 0 });
 });
 
 test("a job's pull request chip has its number, state and GitHub link", () => {
@@ -199,7 +200,7 @@ test("boardOf caps Done to the 20 most recent finished jobs while keeping Queued
     running.add(`r_${i}`);
   }
   for (let i = 0; i < 30; i++) {
-    tickets.push({ id: `d_${i}`, state: i % 2 === 0 ? "done" : "failed", created_at: at(i), updated_at: at(i) });
+    tickets.push({ id: `d_${i}`, state: i % 2 === 0 ? "done" : "cancelled", created_at: at(i), updated_at: at(i) });
   }
   const board = boardOf(tickets, running);
   assert.equal(boardDoneLimit, 20);
@@ -219,6 +220,45 @@ test("ticketsPath builds board and paginated list queries with filters", () => {
   assert.equal(ticketsPath({ view: "list", page: 1, pageSize: 25, source: "api", quick: "done" }), "/api/v1/tickets?source=api&state=done%2Cpr_ready&limit=25&offset=25");
   assert.equal(ticketsPath({ view: "list", page: 0, quick: "needs_person" }), `/api/v1/tickets?state=pr_ready%2Cwaiting&limit=${listPageSize}&offset=0`);
   assert.equal(ticketsPath({ view: "list", page: 0, quick: "running" }), `/api/v1/tickets?state=running&limit=${listPageSize}&offset=0`);
+});
+
+test("ticketsPath sends one repo param per chosen repository and none when all", () => {
+  assert.equal(ticketsPath({ view: "board", repos: [] }), "/api/v1/tickets?view=board&done_limit=20");
+  assert.equal(ticketsPath({ view: "board", repos: ["acme/a"] }), "/api/v1/tickets?repo=acme%2Fa&view=board&done_limit=20");
+  assert.equal(ticketsPath({ view: "list", page: 2, pageSize: 25, source: "web", quick: "failed", repos: ["acme/a", "acme/b"] }), "/api/v1/tickets?source=web&repo=acme%2Fa&repo=acme%2Fb&state=failed&limit=25&offset=50");
+  assert.equal(ticketsPath({ view: "list", repos: ["", "acme/a"] }), `/api/v1/tickets?repo=acme%2Fa&limit=${listPageSize}&offset=0`);
+});
+
+test("repo helpers list, normalize and label repositories", () => {
+  assert.deepEqual(reposOf([{ repo: "b/b" }, { repo: "a/a" }, { repo: "b/b" }, {}]), ["a/a", "b/b"]);
+  assert.deepEqual(reposOf(), []);
+  // Order is by code unit, never by locale: uppercase sorts before lowercase.
+  assert.deepEqual(reposOf([{ repo: "b/b" }, { repo: "a/a" }, { repo: "B/a" }, { repo: "Z/z" }]), ["B/a", "Z/z", "a/a", "b/b"]);
+  assert.deepEqual(normalizeRepos(["b/b", "a/a", "B/a", "Z/z"]), ["B/a", "Z/z", "a/a", "b/b"]);
+  assert.deepEqual(normalizeRepos(["b/b", "", "a/a", "b/b", 5, "  "]), ["a/a", "b/b"]);
+  assert.deepEqual(normalizeRepos("not a list"), []);
+  assert.deepEqual(normalizeRepos(null), []);
+  assert.equal(repoFilterLabel([]), "All repositories");
+  assert.equal(repoFilterLabel(["acme/a"]), "acme/a");
+  assert.equal(repoFilterLabel(["acme/a", "acme/b"]), "2 repositories");
+});
+
+test("filterJobs and quickCounts scope to the chosen repos alongside source and state", () => {
+  const tickets = [
+    { id: "a1", repo: "acme/a", source: "web", state: "failed" },
+    { id: "a2", repo: "acme/a", source: "linear", state: "done" },
+    { id: "b1", repo: "acme/b", source: "web", state: "failed" },
+    { id: "c1", repo: "acme/c", source: "web", state: "failed" },
+  ];
+  const ids = filter => filterJobs(tickets, filter).map(job => job.id);
+  assert.deepEqual(ids({ repos: [] }), ["a1", "a2", "b1", "c1"]);
+  assert.deepEqual(ids({ repos: ["acme/a"] }), ["a1", "a2"]);
+  assert.deepEqual(ids({ repos: ["acme/a", "acme/b"], quick: "failed" }), ["a1", "b1"]);
+  assert.deepEqual(ids({ repos: ["acme/a", "acme/b"], source: "web" }), ["a1", "b1"]);
+  assert.deepEqual(ids({ repos: ["acme/none"] }), []);
+  assert.deepEqual(quickCounts(tickets, "", new Set(), ["acme/a", "acme/b"]), { running: 0, done: 1, failed: 2, source_closed: 0, needs_person: 0, cancelled: 0 });
+  assert.deepEqual(quickCounts(tickets, "web", new Set(), ["acme/b", "acme/c"]), { running: 0, done: 0, failed: 2, source_closed: 0, needs_person: 0, cancelled: 0 });
+  assert.deepEqual(quickCounts(tickets), { running: 0, done: 1, failed: 3, source_closed: 0, needs_person: 0, cancelled: 0 });
 });
 
 test("paginationOf computes page bounds and navigation flags beyond 200 jobs", () => {
@@ -261,4 +301,78 @@ test("merge gate helpers normalize risk levels, decisions, and absent verdicts",
   });
   assert.equal(mergeGate({}), null);
   assert.equal(mergeGate({ merge_gate_decision: "", merge_gate_risk: "  ", merge_gate_reason: "  " }), null);
+});
+
+test("sortJobs orders List jobs by a column and keeps empty values last", () => {
+  const jobs = [
+    { id: "a", created_at: "2026-11-17T10:00:00Z", updated_at: "2026-11-17T10:00:00Z", merge_gate_risk: "high", pr_number: 9 },
+    { id: "b", created_at: "2026-11-17T11:00:00Z", updated_at: "2026-11-17T13:00:00Z", merge_gate_risk: "low", pr_number: 2 },
+    { id: "c", created_at: "2026-11-17T12:00:00Z", updated_at: "2026-11-17T12:00:00Z" },
+  ];
+  const ids = (column, direction) => sortJobs(jobs, column, direction).map(job => job.id);
+  assert.deepEqual(ids("risk", "asc"), ["b", "a", "c"]);
+  assert.deepEqual(ids("risk", "desc"), ["a", "b", "c"]);
+  assert.deepEqual(ids("updated", "desc"), ["b", "c", "a"]);
+  assert.deepEqual(ids("pr", "asc"), ["b", "a", "c"]);
+  assert.deepEqual(ids("", "asc"), ["c", "b", "a"]);
+  assert.deepEqual(jobs.map(job => job.id), ["a", "b", "c"]);
+});
+
+test("review routing describes recorded blockers without granting merge readiness", async () => {
+  const { jobNextAction } = await import("./jobs.js");
+  const ticket = { id: "test", repo: "owner/repo", pr_number: 12, pr_state: "open", state: "pr_ready" };
+  const withHold = hold => ({ ...ticket, shipping: JSON.stringify({ hold }) });
+  assert.equal(jobNextAction(ticket).label, "Check PR blocker");
+  assert.equal(jobNextAction({...ticket, shipping: "{}"}).label, "Check PR blocker");
+  assert.equal(jobNextAction({...ticket, shipping: '{"since":"0"}'}).label, "Check PR blocker");
+  const watch = {...ticket, shipping: '{"since":"2026-11-27T15:00:00Z"}'};
+  assert.equal(jobNextAction(watch).detail, "Last recorded: waiting for CI.");
+  assert.equal(jobNextAction({...watch, pr_state:"closed"}).label, "Check why PR closed");
+  assert.equal(jobNextAction(withHold({ invalid: true })).label, "Check PR blocker");
+  assert.equal(jobNextAction({...ticket, merge_gate_decision: "human_review"}).label, "Review recorded merge hold");
+  assert.equal(jobNextAction({...ticket, merge_gate_decision: "approve"}).label, "Check PR blocker");
+  assert.equal(jobNextAction(withHold("auto-merge is off")).label, "Verify PR before merging");
+  assert.equal(jobNextAction(withHold("the review still asks for changes")).label, "Address requested changes");
+  assert.equal(jobNextAction({...withHold("auto-merge is off"), pr_state:"merged"}).label, "Verify shipped change");
+  assert.equal(jobNextAction({...withHold("auto-merge is off"), pr_state:"closed"}).label, "Check why PR closed");
+  assert.equal(jobNextAction({...ticket, repo: "invalid/#fragment"}).url, undefined);
+});
+
+
+test("closed source work leaves active failures without pretending the attempt succeeded", () => {
+  const closed = Array.from({ length: 6 }, (_, i) => ({
+    id: "closed-" + i, state: "failed", source: "github", repo: "owner/repo",
+    source_url: "https://github.com/owner/repo/issues/" + (i + 1),
+    source_closure_reason: i === 5 ? "not_planned" : "completed",
+    source_closed_at: "2026-01-01T10:10:00Z",
+  }));
+  const failed = Array.from({ length: 7 }, (_, i) => ({ id: "failed-" + i, state: "failed" }));
+  const review = Array.from({ length: 7 }, (_, i) => ({ id: "review-" + i, state: "pr_ready" }));
+  const tickets = [...closed, ...failed, ...review];
+  const board = boardOf(tickets);
+  assert.equal(board.failed.length, 7);
+  assert.equal(board.needs_you.length, 7);
+  assert.equal(board.source_closed.length, 6);
+  assert.equal(board.done.length, 0);
+  assert.equal(quickCounts(tickets).failed, 7);
+  assert.equal(quickCounts(tickets).source_closed, 6);
+  assert.equal(filterJobs(tickets, { quick: "failed" }).length, 7);
+  assert.equal(filterJobs(tickets, { quick: "source_closed" }).length, 6);
+  assert.equal(filterJobs(tickets, { quick: "failed,source_closed" }).length, 13);
+  assert.equal(jobState({ ...closed[0], source_closure_reason: "unknown" }), "failed");
+  assert.equal(jobState({ ...closed[0], source_closed_at: undefined }), "failed");
+  assert.equal(jobState({ ...closed[0], state: "pr_ready" }), "needs_you");
+  assert.equal(ticketsPath({ quick: "source_closed", reconcile: true }),
+    "/api/v1/tickets?state=source_closed&view=board&done_limit=20&reconcile=1");
+});
+
+test("verified legacy disposition stays historical, not Done, and names the replacement target", () => {
+  const row = { state: "failed", repo: "owner/repo", source_closure_reason: "completed", source_closed_at: "2026-01-01T12:00:00Z", pr_number: 7,
+    legacy_disposition: { kind: "scope_retired", original_base: "main", replacement_base: "staging", replacement_pr: 9 } };
+  assert.equal(jobState(row), "source_closed");
+  assert.match(sourceClosureDetail(row), /wrong target \(main\).*#9 verified merged into staging; no shipment to the original target/);
+  assert.equal(jobNextAction(row).url, "https://github.com/owner/repo/pull/9");
+  assert.equal(legacyReplacementLink({ ...row, repo: "https://untrusted.example" }), "");
+  assert.match(sourceClosureDetail({ ...row, legacy_disposition: { ...row.legacy_disposition, kind: "replaced", original_base: "staging" } }), /Attempt failed|attempt failed/);
+  assert.equal(jobState({ ...row, source_closed_at: undefined }), "failed");
 });

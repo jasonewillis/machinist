@@ -100,7 +100,7 @@ test("sign in, find a job, then read what its steps printed", { timeout: 30000 }
   assert.equal(document.querySelector("h1").textContent, "Jobs");
   assert.deepEqual([...document.querySelectorAll("nav a")].map(link => link.textContent), ["Dashboard", "Jobs", "Automations", "Runners", "Settings"]);
   assert.deepEqual([...document.querySelectorAll(".range button")].map(btn => btn.textContent), ["Board", "List"]);
-  assert.deepEqual([...document.querySelectorAll(".board-column-head")].map(head => head.textContent), ["Queued0", "Running0", "Review0", "Done2"]);
+  assert.deepEqual([...document.querySelectorAll(".board-column-head")].map(head => head.textContent), ["Queued0", "Running0", "Review0", "Failed0", "Done2"]);
   await act(async () => [...document.querySelectorAll(".range button")].find(button => button.textContent === "List").click());
   await eventually(() => assert.ok(document.querySelector("table.jobs tbody tr")));
   assert.equal(localStorage.getItem("machinist-jobs-view"), "list");
@@ -122,8 +122,8 @@ test("sign in, find a job, then read what its steps printed", { timeout: 30000 }
   await act(async () => document.querySelector('.step[data-state="succeeded"] .step-row').click());
   await act(async () => document.querySelector('.pipeline li[data-state="succeeded"] .pipeline-node').click());
   await eventually(() => assert.ok([...document.querySelectorAll(".step-output")].some(pane => /Cloning into/.test(pane.textContent))));
-  await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent === "Run again").click());
-  await eventually(() => assert.equal(reruns, 1));
+  assert.ok(![...document.querySelectorAll("button")].some(button => button.textContent === "Run again"));
+  assert.equal(reruns, 0, "linked PR is not eligible for a generic rerun");
 
   await act(async () => { window.location.hash = "#/dashboard"; });
   await eventually(() => assert.equal(document.querySelector(".stat-tile:nth-child(2) .stat-value")?.textContent, "2h 0m"));

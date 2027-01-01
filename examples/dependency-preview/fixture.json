@@ -1,0 +1,7 @@
+[
+  {"id":"owner/spec-decision","type":"owner_decision","state":"open","prerequisites":[]},
+  {"id":"example/team#1","type":"pull_request","state":"open","prerequisites":["owner/spec-decision"]},
+  {"id":"example/team#2","type":"pull_request","state":"open","prerequisites":["example/team#1"]},
+  {"id":"example/team#3","type":"job","state":"open","prerequisites":["owner/spec-decision","check/ci"]},
+  {"id":"check/ci","type":"check","state":"open","prerequisites":[]}
+]

@@ -40,14 +40,16 @@ func TestRerunFromStepHTTP(t *testing.T) {
 		t.Fatalf("run1 = %+v, err = %v", run1, err)
 	}
 
-	// Complete run1 as failed at review with a checkpoint.
+	// Complete run1 as timed out at review with a checkpoint.
 	completion := protocol.Completion{
-		State:      tickets.RunFailed,
-		Error:      "step review: exit 1",
+		State:      tickets.RunTimedOut,
+		Error:      "step review timed out",
 		FailedStep: "review",
 		Checkpoint: &protocol.Checkpoint{
 			FailedStep:   "review",
 			HeadSHA:      "1111111",
+			BaseSHA:      "2222222",
+			BaseRef:      "refs/remotes/origin/main",
 			Patch:        []byte("patch-data"),
 			ControlFiles: map[string]string{"assumptions.md": "kept\n"},
 		},
@@ -94,15 +96,18 @@ func TestRerunFromStepHTTP(t *testing.T) {
 		}
 	}
 
-	// Valid from_step="review" succeeds and queues a resumed run carrying the checkpoint.
-	resp, body = f.call(t, http.MethodPost, rerunPath, f.token, map[string]string{"from_step": "review"})
+	// A reviewed recovery succeeds and queues the exact saved checkpoint.
+	resp, body = f.call(t, http.MethodPost, rerunPath, f.token, map[string]string{
+		"from_step": "review", "recovery_run_id": run1.RunID,
+		"recovery_note": "The runner is back online.", "recovery_instruction": "Review the saved change.",
+	})
 	if resp.StatusCode != http.StatusOK || decodeTicket(t, body).State != tickets.StateWorking {
 		t.Fatalf("rerun from_step status = %d: %s", resp.StatusCode, body)
 	}
 	if err := f.server.engine.Tick(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	run2, err := f.server.engine.Assign(t.Context(), "runner-1", []string{protocol.StepsHarness}, nil, false)
+	run2, err := f.server.engine.AssignWithRecoveryRefs(t.Context(), "runner-1", []string{protocol.StepsHarness}, nil, false, true)
 	if err != nil || run2 == nil {
 		t.Fatalf("run2 = %+v, err = %v", run2, err)
 	}
@@ -119,26 +124,14 @@ func TestRerunFromStepHTTP(t *testing.T) {
 		t.Fatalf("complete run2 status = %d: %s", resp.StatusCode, body)
 	}
 
-	// Asking for from_step when no checkpoint exists returns 400.
+	// No checkpoint exists, and falling back to an unreviewed full retry is not allowed.
 	resp, body = f.call(t, http.MethodPost, rerunPath, f.token, map[string]string{"from_step": "review"})
 	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "checkpoint") {
-		t.Fatalf("expected 400 without checkpoint, got %d: %s", resp.StatusCode, body)
+		t.Fatalf("expected missing checkpoint, got %d: %s", resp.StatusCode, body)
 	}
-
-	// Calling POST /rerun with NO body preserves full-from-start rerun behavior.
 	resp, body = f.call(t, http.MethodPost, rerunPath, f.token, nil)
-	if resp.StatusCode != http.StatusOK || decodeTicket(t, body).State != tickets.StateWorking {
-		t.Fatalf("full rerun status = %d: %s", resp.StatusCode, body)
-	}
-	if err := f.server.engine.Tick(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	run3, err := f.server.engine.Assign(t.Context(), "runner-1", []string{protocol.StepsHarness}, nil, false)
-	if err != nil || run3 == nil {
-		t.Fatalf("run3 = %+v, err = %v", run3, err)
-	}
-	if run3.ResumeFromStep != "" || run3.Checkpoint != nil {
-		t.Fatalf("expected full rerun without resume state, got %+v", run3)
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), "individual recovery review") {
+		t.Fatalf("generic rerun after repeat failure: status=%d: %s", resp.StatusCode, body)
 	}
 }
 

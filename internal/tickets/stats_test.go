@@ -96,7 +96,7 @@ func runWithStatus(t *testing.T, store *Store, ticket Ticket, status string, tra
 	if _, err := store.QueueRun(t.Context(), ticket.ID, "claude"); err != nil {
 		t.Fatal(err)
 	}
-	claim, err := store.ClaimRun(t.Context(), "runner", []string{"claude"}, time.Now().Add(time.Hour), nil)
+	claim, err := store.ClaimRunWithRecoveryRefs(t.Context(), "runner", []string{"claude"}, time.Now().Add(time.Hour), nil, true)
 	if err != nil || claim == nil {
 		t.Fatalf("claim = %v, err = %v", claim, err)
 	}
@@ -155,7 +155,7 @@ func TestStatsMeasureTheWayToMergeAndThePeopleItNeeded(t *testing.T) {
 	// never opened one.
 	at = clock(13, 0)
 	open := createTicket(t, store, "api:open")
-	runTo(t, store, open, Transition{State: StateFailed})
+	runTo(t, store, open, Transition{State: StateDone})
 	if _, err := store.Rerun(ctx, open.ID, "alice"); err != nil {
 		t.Fatal(err)
 	}
@@ -191,16 +191,16 @@ func TestStatsMeasureTheWayToMergeAndThePeopleItNeeded(t *testing.T) {
 		t.Fatalf("steps = %v, want %v", stats.Steps, want)
 	}
 
-	// Running the merged job again starts a new pull request, so the old one's
+	// An explicit follow-up after merge starts a new pull request, so the old one's
 	// times and touches no longer count.
 	at = clock(15, 0)
-	if _, err := store.Rerun(ctx, merged.ID, "alice"); err != nil {
+	if _, err := store.Reply(ctx, merged.ID, "alice", []Comment{{Body: "Handle this follow-up."}}); err != nil {
 		t.Fatal(err)
 	}
 	if stats, err = store.Stats(ctx, 7, ""); err != nil || stats.PRs.Opened != 1 || stats.Cycle.Merged != 0 || stats.Touches.PerPR != nil || stats.Cycle.ToMerge.Median != nil {
 		t.Fatalf("stats = %+v, err = %v", stats, err)
 	}
-	// When the rerun's new pull request merges, only the new generation's
+	// When the follow-up's pull request merges, only the new generation's
 	// touches count — the previous PR's reply is not inherited.
 	opened2 := clock(15, 10)
 	at = clock(15, 15)
@@ -219,8 +219,8 @@ func TestStatsMeasureTheWayToMergeAndThePeopleItNeeded(t *testing.T) {
 	if _, _, err := store.SetPRState(ctx, rerunTicket, PRUpdate{Number: 9, State: PRMerged, At: clock(16, 0), OpenedAt: opened2, Reviews: &Reviews{}}); err != nil {
 		t.Fatal(err)
 	}
-	if stats, err = store.Stats(ctx, 7, ""); err != nil || stats.Touches.Replies != 0 || stats.Touches.Reruns != 1 || stats.Touches.Reviews != 0 || stats.Touches.PerPR == nil || *stats.Touches.PerPR != 1 {
-		t.Fatalf("touches after rerun merge = %+v, err = %v", stats.Touches, err)
+	if stats, err = store.Stats(ctx, 7, ""); err != nil || stats.Touches.Replies != 1 || stats.Touches.Reruns != 0 || stats.Touches.Reviews != 0 || stats.Touches.PerPR == nil || *stats.Touches.PerPR != 1 {
+		t.Fatalf("touches after follow-up merge = %+v, err = %v", stats.Touches, err)
 	}
 }
 
@@ -343,7 +343,8 @@ func TestStatsComparesModelsAndStepsAndFiltersByRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Repo A, Job 2: Claude implement failed, then Gemini implement succeeded and opened PR (still open).
+	// Repo A, job 2: Claude times out, then a reviewed recovery uses Gemini
+	// and opens a PR (still open). The original model failure still counts.
 	reqA2 := request("api:a2")
 	reqA2.Repo, reqA2.Agent = "owner/app", "coding"
 	tA2, _, err := store.CreateTicket(ctx, reqA2)
@@ -351,9 +352,16 @@ func TestStatsComparesModelsAndStepsAndFiltersByRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	at = at.Add(10 * time.Minute)
-	runWithStatus(t, store, tA2, RunFailed, Transition{State: StateFailed},
-		protocol.StageResult{Name: "implement", State: RunFailed, DurationMillis: 90_000, Tokens: int64Ptr(10_000), Cost: float64Ptr(0.20), Agents: claude})
-	if _, err := store.Rerun(ctx, tA2.ID, "bob"); err != nil {
+	failed := claimRun(t, store, tA2).Run
+	stages := []protocol.StageResult{{Name: "implement", State: RunFailed, DurationMillis: 90_000, Tokens: int64Ptr(10_000), Cost: float64Ptr(0.20), Agents: claude}}
+	tokens, cost := protocol.Totals(stages)
+	if _, _, err := store.CompleteRun(ctx, RunCompletion{
+		RunID: failed.ID, Status: RunTimedOut, FailedStep: "implement", Checkpoint: testCheckpoint("implement"),
+		Tokens: tokens, Cost: cost, Stages: stages,
+	}, completeTo(StateFailed)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Recover(ctx, tA2.ID, "bob", failed.ID, "implement", "Runner capacity restored.", "Finish the saved work."); err != nil {
 		t.Fatal(err)
 	}
 	at = at.Add(10 * time.Minute)

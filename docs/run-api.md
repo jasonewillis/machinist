@@ -36,7 +36,7 @@ The reply is the job, with `201` when it was created and `200` when the key alre
 | `POST /machinist/jobs/{id}/approve` | Approves a job paused at a gate (`state: "waiting"`) so it resumes from the next step. Optional JSON body `{"reason": "..."}` (trimmed, max 1024 bytes). Requires `run` scope (`403` for `read` tokens or `viewer` users); returns `409` if the job is not `waiting` or the gate can no longer be resumed |
 | `POST /machinist/jobs/{id}/deny` | Denies a job paused at a gate (`state: "waiting"`), cancelling it. Optional JSON body `{"reason": "..."}` (trimmed, max 1024 bytes). Requires `run` scope (`403` for `read` tokens or `viewer` users); returns `409` if the job is not `waiting` |
 | `POST /machinist/jobs/{id}/cancel` | Stops a `queued`, `running`, or `waiting` job. Its pull request stays open |
-| `POST /machinist/jobs/{id}/rerun` | Runs an ended job again, on the same branch, and returns it. Returns `409` while the job is `queued`, `running`, or `waiting` |
+| `POST /machinist/jobs/{id}/rerun` | Runs an eligible ended job again on the same branch. Generic reruns return `409` for failed jobs, denied or expired gates, and jobs that are `queued`, `running`, or `waiting` |
 | `DELETE /machinist/jobs/{id}` | Permanently deletes a job and its runs (`204 No Content`). Requires a full operator (`admin`) token; returns `409` while the job is `queued`, `running`, or `waiting` |
 
 ```sh
@@ -115,3 +115,14 @@ pipeline. Calling `approve` or `deny` on a job that is not `waiting` returns `40
 job that has ended returns `409`, and running a job again while it is `queued`, `running`, or
 `waiting` returns `409`. Calling a write route (`run`, `approve`, `deny`, `cancel`, `rerun`)
 with a `read`-scoped token or `viewer` session returns `403`. A missing job returns `404`.
+
+
+For a failed job, review the recovery plan on the Jobs detail page. Generic
+single-job, bulk, tracker reply, and MCP reruns do not restart a failed job.
+An eligible assisted restart is scoped to the reviewed run and checkpoint and
+uses a compatible local runner that checks the refs before restoring saved
+work. Older runners and Docker/Kubernetes image executors cannot claim these
+restarts. A queued restart waits until a compatible runner is available.
+If that attempt fails before saving a new checkpoint, the previous checkpoint
+remains in run history for inspection and expires under the normal checkpoint
+retention period measured from the failed attempt. It cannot be retried again.

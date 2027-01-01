@@ -158,16 +158,18 @@ func TestEndToEndCustomBaseBranchCheckoutPublishMergeGateAndRerun(t *testing.T) 
 		t.Fatalf("commits ahead of feature/batch = %q, want 1", ahead)
 	}
 
-	// Rerun on the same job: checkout switches to existing machinist/<id> branch,
-	// preserving work.txt and adding a second commit on top of it.
+	// A direct rerun after merge is refused, including on a custom target.
 	status, body = s.call(t, http.MethodPost, "/machinist/jobs/"+started.ID+"/rerun", nil)
-	if status != http.StatusOK {
+	if status != http.StatusConflict || !strings.Contains(string(body), "already merged") {
 		t.Fatalf("rerun status = %d: %s", status, body)
 	}
-	s.waitForState(t, started.ID, tickets.StateDone)
+	runs, err := s.store.Runs(t.Context(), started.ID)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("merged ticket must retain just its original attempt: %d runs, err=%v", len(runs), err)
+	}
 	aheadAfterRerun := git(t, s.remote, "rev-list", "--count", "refs/heads/feature/batch..refs/heads/"+branch)
-	if aheadAfterRerun != "2" {
-		t.Fatalf("commits ahead of feature/batch after rerun = %q, want 2", aheadAfterRerun)
+	if aheadAfterRerun != ahead {
+		t.Fatalf("after refused rerun: commits ahead = %q, was %q", aheadAfterRerun, ahead)
 	}
 }
 

@@ -461,6 +461,50 @@ func waitFor(t *testing.T, condition func() bool) {
 	}
 }
 
+func TestDaemonAdvertisesRecoveryOnlyForLocalExecution(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		config   config.Runner
+		executor Executor
+		want     bool
+	}{
+		{name: "in-process", executor: &Local{}, want: true},
+		{name: "docker-image", config: config.Runner{Docker: &config.Docker{}}, executor: &Docker{}},
+		{name: "cluster-image", config: config.Runner{Kubernetes: &config.Kubernetes{}}, executor: &Kubernetes{}},
+		{name: "unverified", executor: executorFunc(func(context.Context, runner.RunRequest) runner.RunResult {
+			panic("no work is offered")
+		})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seen := make(chan protocol.PollRequest, 1)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				var poll protocol.PollRequest
+				if err := json.NewDecoder(request.Body).Decode(&poll); err != nil {
+					t.Error(err)
+				}
+				seen <- poll
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer server.Close()
+			daemon := &Daemon{config: tc.config, executor: tc.executor, client: NewClient(server.URL, "test"),
+				log: io.Discard, pollInterval: time.Second}
+			done := make(chan struct{})
+			go func() { defer close(done); daemon.serveSlot(ctx) }()
+			defer func() { cancel(); <-done }()
+			select {
+			case got := <-seen:
+				if got.VerifyRecoveryRefs != tc.want {
+					t.Fatalf("VerifyRecoveryRefs = %v, want %v", got.VerifyRecoveryRefs, tc.want)
+				}
+			case <-ctx.Done():
+				t.Fatal("did not receive poll")
+			}
+		})
+	}
+}
+
 func TestDaemonSendsConfiguredLabelsInPoll(t *testing.T) {
 	plane := newFakeControlPlane(fixtureRun)
 	server := httptest.NewServer(plane)

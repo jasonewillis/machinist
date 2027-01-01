@@ -676,15 +676,13 @@ func TestMCPRerunJobAndGetStats(t *testing.T) {
 	runToken := f.newScopedToken(t, "grokbot", tickets.ScopeRun)
 	readToken := f.newScopedToken(t, "watcher", tickets.ScopeRead)
 
-	// Start a job on owner/repo and transition it to held pr_ready with a merge-gate verdict.
+	// Start an unlinked eligible job to exercise a permitted MCP rerun.
 	started := decodeMCPToolJSON[mcpRunJobResult](t, f.mcpTool(t, runToken, "run_job", map[string]any{
 		"repo":   "owner/repo",
 		"prompt": "Fix retry loop",
 	}))
 	if _, _, err := f.store.Apply(t.Context(), started.ID, tickets.StateWorking, tickets.Transition{
-		State:    tickets.StatePRReady,
-		PRNumber: 55,
-		Shipping: `{"hold":"human review"}`,
+		State: tickets.StateDone,
 		MergeGate: &tickets.MergeGate{
 			Decision: "human_review",
 			Risk:     "high",
@@ -1197,12 +1195,12 @@ func TestMCPRerunJobIssueContention(t *testing.T) {
 		t.Fatalf("entries len = %d, want %d (err=%v)", len(afterEntries), len(beforeEntries), err)
 	}
 
-	// Once the active ticket ends, MCP rerun_job succeeds.
+	// Clearing contention does not let MCP authorize a restart of a failed job.
 	if _, _, err := f.store.Apply(ctx, second.ID, tickets.StateWorking, tickets.Transition{State: tickets.StateDone}); err != nil {
 		t.Fatal(err)
 	}
-	reopened := decodeMCPToolJSON[mcpJobDetail](t, f.mcpTool(t, runToken, "rerun_job", map[string]any{"job_id": first.ID}))
-	if reopened.ID != first.ID || reopened.State != JobQueued {
-		t.Fatalf("reopened = %+v, want queued %s", reopened, first.ID)
+	res = f.mcpTool(t, runToken, "rerun_job", map[string]any{"job_id": first.ID})
+	if !res.IsError || len(res.Content) == 0 || !strings.Contains(res.Content[0].Text, "individual recovery review") {
+		t.Fatalf("expected recovery-required MCP error, got %+v", res)
 	}
 }

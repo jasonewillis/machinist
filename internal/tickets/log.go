@@ -45,7 +45,7 @@ func fitEntry(entry Entry, limit int) string {
 func RenderLog(entries []Entry) string {
 	log := make([]Entry, 0, len(entries))
 	for _, entry := range entries {
-		if entry.Kind != EntryMessage {
+		if entry.Kind != EntryMessage && entry.Kind != "recovery_instruction" {
 			log = append(log, entry)
 		}
 	}

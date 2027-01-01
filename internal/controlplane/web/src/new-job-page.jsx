@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, FolderGit2, LoaderCircle, Play, Plus } from "lucide-react";
+import { copyText } from "@/lib/clipboard";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Select } from "@/components/ui/select";
@@ -10,6 +11,7 @@ import { jobHref } from "./routes.js";
 import { AgentBadges } from "./agent-badge.jsx";
 import { HarnessMark } from "./harness-mark.jsx";
 import { pipelineAgents } from "./agents.js";
+import { retryPrefill } from "./retry.js";
 
 function NewJobSkeleton() {
   return <div className="new-job page-skeleton new-job-skeleton" role="status" aria-busy="true">
@@ -78,7 +80,7 @@ function NewJobNoRepos({ isAdmin }) {
 }
 
 // NewJobPage starts a job through the run API, like curl or a tracker would.
-export function NewJobPage({ role = "admin", onSignedOut }) {
+export function NewJobPage({ role = "admin", retryID = "", onSignedOut }) {
   const [options, setOptions] = useState(null);
   const [pipeline, setPipeline] = useState("");
   const [repo, setRepo] = useState("");
@@ -87,9 +89,11 @@ export function NewJobPage({ role = "admin", onSignedOut }) {
   const [harness, setHarness] = useState("");
   const [model, setModel] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [retryNote, setRetryNote] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
   const [pending, setPending] = useState(false);
   const lastKey = useRef(null);
   const loadSeq = useRef(0);
@@ -120,12 +124,37 @@ export function NewJobPage({ role = "admin", onSignedOut }) {
       setInputs(initialInputValues(firstPipelineObj));
       setRepo(repositories.repositories[0] || "");
       setLoadError("");
+      setRetryNote(null);
+      if (retryID) {
+        // Pre-fill only. This page lets an operator copy a draft, not dispatch work.
+        let filled = null;
+        try {
+          filled = retryPrefill(await api(`/api/v1/tickets/${encodeURIComponent(retryID)}`), { repositories: repositories.repositories, pipelines: pipelineList });
+        } catch (failure) {
+          if (failure instanceof SignedOutError) throw failure;
+        }
+        if (!mounted.current || seq !== loadSeq.current) return;
+        setPipeline("");
+        setInputs({});
+        if (!filled || filled.blocked) {
+          setRepo("");
+          setPrompt("");
+          setRetryNote({ id: retryID, blocked: true });
+        } else {
+          setRepo(filled.repo);
+          setBaseBranch("");
+          setHarness("");
+          setModel("");
+          setPrompt(filled.prompt);
+          setRetryNote({ id: filled.id, investigation: true });
+        }
+      }
     } catch (failure) {
       if (!mounted.current || seq !== loadSeq.current) return;
       if (failure instanceof SignedOutError) onSignedOut();
       else setLoadError(failure.message);
     }
-  }, [onSignedOut]);
+  }, [onSignedOut, retryID]);
 
   useEffect(() => {
     loadOptions();
@@ -156,7 +185,7 @@ export function NewJobPage({ role = "admin", onSignedOut }) {
     if (next !== harness) setModel("");
   }
 
-  const ready = canStart({ pipeline, repo, prompt, inputs, pipelineInputs: declaredInputs }) && !pending;
+  const ready = canStart({ pipeline, repo, prompt, inputs, pipelineInputs: declaredInputs }) && !pending && !retryID;
   async function submit(event) {
     event.preventDefault();
     if (!ready) return;
@@ -191,6 +220,11 @@ export function NewJobPage({ role = "admin", onSignedOut }) {
     {!options && !loadError && <NewJobSkeleton />}
     {!options && loadError && <ErrorBanner message={loadError} onRetry={retryLoad} retrying={retrying} />}
     {options && !options.repositories.length && <NewJobNoRepos isAdmin={role === "admin"} />}
+    {options && retryNote && <p className="page-warning" role="status">
+      {retryNote.blocked
+        ? <>A new investigation is not available from <a href={jobHref(retryNote.id)}>job {retryNote.id}</a>. Go back and review its recovery decision.</>
+        : <>Drafted from <a href={jobHref(retryNote.id)}>job {retryNote.id}</a>. Review and copy the investigation prompt. This draft cannot start a job.</>}
+    </p>}
     {options && options.repositories.length > 0 && options.runnersLoaded && !hasOnlineRunner(options.runners) && (
       <p className="page-warning" role="status">
         No runners are online. You can still start a job, and it will wait in the queue until a runner connects.{" "}
@@ -220,7 +254,8 @@ export function NewJobPage({ role = "admin", onSignedOut }) {
       </div>
       <div>
         <label className="field-label" htmlFor="new-job-pipeline">Pipeline</label>
-        <Select id="new-job-pipeline" value={pipeline} onChange={changePipeline} disabled={pending} aria-describedby="new-job-pipeline-about">
+        <Select id="new-job-pipeline" value={pipeline} onChange={changePipeline} disabled={pending || Boolean(retryID)} aria-describedby="new-job-pipeline-about">
+          {retryID && <option value="" disabled>Choose a pipeline</option>}
           {options.pipelines.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
         </Select>
         {chosen && <div id="new-job-pipeline-about" className="preset-about">
@@ -278,11 +313,14 @@ export function NewJobPage({ role = "admin", onSignedOut }) {
       </div>
       {error && <ErrorBanner message={error} />}
       <div className="new-job-actions">
-        <Button type="submit" disabled={!ready} aria-busy={pending || undefined}>
+        {retryID ? <Button type="button" disabled={!retryNote?.investigation || !prompt.trim()} onClick={async () => {
+          setError("");
+          try { await copyText(prompt); setCopied(true); } catch { setError("Could not copy. Select and copy the prompt from the editor."); }
+        }}>{copied ? "Copied" : "Copy investigation prompt"}</Button> : <Button type="submit" disabled={!ready} aria-busy={pending || undefined}>
           {pending ? <LoaderCircle className="size-4 state-working" aria-hidden="true" /> : <Play className="size-4" aria-hidden="true" />}
           {pending ? "Starting" : "Start job"}
-        </Button>
-        <span className="field-hint new-job-shortcut">Ctrl or ⌘ + Enter</span>
+        </Button>}
+        {!retryID && <span className="field-hint new-job-shortcut">Ctrl or ⌘ + Enter</span>}
       </div>
     </form>}
   </div>;

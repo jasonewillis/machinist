@@ -317,6 +317,9 @@ func TestGateApproveAndDenyHTTP(t *testing.T) {
 		t.Fatalf("denied ticket = %+v", deniedTk)
 	}
 
+	if resp, body := f.call(t, http.MethodPost, "/api/v1/tickets/"+waiting3.ID+"/rerun", f.token, nil); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("a denied gate must not restart generically: %d: %s", resp.StatusCode, body)
+	}
 	// Deny waiting4 via /machinist/jobs/{id}/deny with EMPTY body.
 	waiting4 := pauseJobAtGate(t, f, "gate-job-4", "spec 4")
 	resp, body = f.callRaw(t, http.MethodPost, "/machinist/jobs/"+waiting4.ID+"/deny", f.token, "", nil)

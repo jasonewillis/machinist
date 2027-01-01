@@ -10,8 +10,8 @@ import (
 	"github.com/owainlewis/machinist/internal/tickets"
 )
 
-// A failed job runs its preset again from the first step when someone asks.
-func TestRerunStartsAFailedJobAgain(t *testing.T) {
+// A failed job never starts the preset again through a generic rerun.
+func TestGenericRerunRefusesAFailedJob(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "ran-once")
 	s := startWith(t, options{factory: func(t *testing.T, directory string) {
 		step := fmt.Sprintf("test -e %q || { touch %q; exit 1; }", marker, marker)
@@ -25,10 +25,12 @@ func TestRerunStartsAFailedJobAgain(t *testing.T) {
 		t.Fatalf("status = %d: %s", status, body)
 	}
 	s.waitForState(t, created.ID, tickets.StateFailed)
-	if status, body := s.call(t, http.MethodPost, "/machinist/jobs/"+created.ID+"/rerun", nil); status != http.StatusOK {
+	if status, body := s.call(t, http.MethodPost, "/machinist/jobs/"+created.ID+"/rerun", nil); status != http.StatusConflict {
 		t.Fatalf("rerun: status = %d: %s", status, body)
 	}
-	s.waitForState(t, created.ID, tickets.StateDone)
+	if runs, err := s.store.Runs(t.Context(), created.ID); err != nil || len(runs) != 1 || runs[0].Status != tickets.RunFailed {
+		t.Fatalf("generic restart changed the failed run history: %+v, %v", runs, err)
+	}
 	if status, _ := s.call(t, http.MethodPost, "/machinist/jobs/missing/rerun", nil); status != http.StatusNotFound {
 		t.Fatalf("missing: status = %d", status)
 	}

@@ -3,6 +3,7 @@ package tickets
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -271,8 +272,12 @@ func TestMergeGateVerdictsPersistAcrossLevelsAndClearOnRerun(t *testing.T) {
 				t.Fatalf("merged ticket lost merge-gate verdict: %+v", merged)
 			}
 
-			// Rerunning clears the stale merge-gate verdict.
-			rerun, err := store.Rerun(ctx, ticket.ID, "alice")
+			// An ordinary rerun must leave the shipped verdict intact. An explicit
+			// follow-up is new scope and must not inherit the prior verdict.
+			if _, err := store.Rerun(ctx, ticket.ID, "alice"); !errors.Is(err, ErrAlreadyShipped) {
+				t.Fatalf("ordinary rerun after merge: %v", err)
+			}
+			rerun, err := store.Reply(ctx, ticket.ID, "alice", []Comment{{Body: "New follow-up scope"}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -408,10 +413,14 @@ func TestStewardRequeuePersistsCountAcrossRestartsAndSkipsHumanTouches(t *testin
 		t.Fatalf("human touches inflated by steward: %+v", stats.Touches)
 	}
 
-	// A human rerun resets steward_retries to 0.
-	rerun, err := store.Rerun(ctx, ticket.ID, "alice")
-	if err != nil || rerun.StewardRetries != 0 {
-		t.Fatalf("human rerun = %+v, err = %v", rerun, err)
+	// A generic rerun must not reopen shipped work. An explicit follow-up
+	// starts a fresh generation and resets the Steward retry count.
+	if _, err := store.Rerun(ctx, ticket.ID, "alice"); !errors.Is(err, ErrAlreadyShipped) {
+		t.Fatalf("generic rerun on shipped job: %v", err)
+	}
+	followUp, err := store.Reply(ctx, ticket.ID, "alice", []Comment{{Body: "Handle this follow-up."}})
+	if err != nil || followUp.StewardRetries != 0 {
+		t.Fatalf("human follow-up = %+v, err = %v", followUp, err)
 	}
 }
 

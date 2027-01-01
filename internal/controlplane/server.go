@@ -75,6 +75,7 @@ type Server struct {
 	githubAPIBase          string
 	oauthHTTPClient        *http.Client
 	githubCache            githubLookupCache
+	sourceClosures         sourceClosureCache
 	githubSem              chan struct{}
 	leaderCfg              leaderConfig
 	bgWorkers              func(context.Context)
@@ -211,6 +212,7 @@ func New(machinistConfig config.Config, store *tickets.Store, loaded *factory.Fa
 			return pullRequest{client: client, repository: repository, number: number}
 		},
 		Reviews: humanReviews(client),
+		Commit:  client.Commit,
 		Post:    client.PostComment,
 		Notify:  notifier,
 		Trigger: func(ctx context.Context, req engine.TriggerRequest) (tickets.Ticket, bool, error) {
@@ -270,6 +272,7 @@ func New(machinistConfig config.Config, store *tickets.Store, loaded *factory.Fa
 		oauthHTTPClient:     &http.Client{Timeout: 10 * time.Second},
 		githubSem:           make(chan struct{}, maxConcurrentGitHubLookups),
 	}
+	ticketEngine.VerifyLinkedPR = server.verifyLinkedPR
 	if app != nil {
 		server.app = app
 	}
@@ -439,6 +442,7 @@ func githubIssuesPoller(machinistConfig config.Config, loaded *factory.Factory, 
 			AllowedUsers:         slices.Clone(ghIssues.AllowedUsers),
 			CaseInsensitiveUsers: true,
 			Preset:               preset,
+			Base:                 ghIssues.Base,
 			Repositories:         watched,
 		},
 		Intake:         intake,
@@ -612,6 +616,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/tickets", s.requireScope(tickets.ScopeRun, s.createTicket))
 	mux.HandleFunc("GET /api/v1/tickets", s.requireScope(tickets.ScopeRead, s.listTickets))
 	mux.HandleFunc("GET /api/v1/tickets/{id}", s.requireScope(tickets.ScopeRead, s.getTicket))
+	mux.HandleFunc("GET /api/v1/tickets/{id}/dispositions", s.requireScope(tickets.ScopeAll, s.legacyDispositionHistory))
+	mux.HandleFunc("POST /api/v1/tickets/{id}/dispositions", s.requireScope(tickets.ScopeAll, s.createLegacyDisposition))
+	mux.HandleFunc("POST /api/v1/tickets/{id}/dispositions/{receipt}/revoke", s.requireScope(tickets.ScopeAll, s.revokeLegacyDisposition))
+	mux.HandleFunc("POST /api/v1/tickets/{id}/disposition-preview", s.requireScope(tickets.ScopeAll, s.previewLegacyDisposition))
+	mux.HandleFunc("GET /api/v1/tickets/{id}/evidence", s.requireScope(tickets.ScopeRead, s.getJobEvidence))
+	mux.HandleFunc("GET /api/v1/job-dependencies", s.requireScope(tickets.ScopeRead, s.getJobDependencies))
+	mux.HandleFunc("GET /api/v1/tickets/{id}/scores", s.requireScope(tickets.ScopeRead, s.ticketScores))
 	mux.HandleFunc("DELETE /api/v1/tickets/{id}", s.requireToken(s.deleteTicket))
 	mux.HandleFunc("POST /api/v1/tickets/{id}/cancel", s.requireScope(tickets.ScopeRun, s.cancelTicket))
 	mux.HandleFunc("POST /api/v1/tickets/{id}/rerun", s.requireScope(tickets.ScopeRun, s.rerunTicket))
@@ -625,6 +636,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /machinist/run", s.requireScope(tickets.ScopeRun, s.runJob))
 	mux.HandleFunc("GET /machinist/jobs", s.requireScope(tickets.ScopeRead, s.listJobs))
 	mux.HandleFunc("GET /machinist/jobs/{id}", s.requireScope(tickets.ScopeRead, s.getJob))
+	mux.HandleFunc("GET /machinist/jobs/{id}/scores", s.requireScope(tickets.ScopeRead, s.ticketScores))
 	mux.HandleFunc("DELETE /machinist/jobs/{id}", s.requireToken(s.deleteJob))
 	mux.HandleFunc("POST /machinist/jobs/{id}/cancel", s.requireScope(tickets.ScopeRun, s.cancelJob))
 	mux.HandleFunc("POST /machinist/jobs/{id}/rerun", s.requireScope(tickets.ScopeRun, s.rerunJob))

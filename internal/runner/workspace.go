@@ -240,6 +240,14 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 			continue
 		}
 		if resumeIdx >= 0 && index == resumeIdx && !restored {
+			if request.VerifyRecoveryRefs {
+				if refErr := verifyRecoveryCheckout(ctx, workspace, request.Checkpoint); refErr != nil {
+					output.State = StateFailed
+					output.FailedStep = step.Name
+					output.Error = refErr.Error()
+					break
+				}
+			}
 			if restoreErr := restoreCheckpoint(ctx, workspace, request.Checkpoint, log); restoreErr != nil {
 				output.State = StateFailed
 				output.FailedStep = step.Name
@@ -371,6 +379,14 @@ func RunSteps(ctx context.Context, request RunRequest, workspace Workspace, data
 			break
 		}
 		if resumeIdx >= 0 && index == checkoutIdx && index < resumeIdx && !restored {
+			if request.VerifyRecoveryRefs {
+				if refErr := verifyRecoveryCheckout(ctx, workspace, request.Checkpoint); refErr != nil {
+					output.State = StateFailed
+					output.FailedStep = request.Steps[resumeIdx].Name
+					output.Error = refErr.Error()
+					break
+				}
+			}
 			if restoreErr := restoreCheckpoint(ctx, workspace, request.Checkpoint, log); restoreErr != nil {
 				output.State = StateFailed
 				output.FailedStep = request.Steps[resumeIdx].Name
